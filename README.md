@@ -103,7 +103,7 @@ echo exit=$LASTEXITCODE
 ## 当前状态（2026-12-25 07:31）
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
-- GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11 success）；`whoami: DESKTOP-ROH11L8\localai`。
+- GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13 success，run #13 对应批量真活提交 `1c78c7f`）；`whoami: DESKTOP-ROH11L8\localai`。
 - `run_task.py` SHA256：`C32D5E26143CC06676F17F6A2F3CB0C935E4E6BB2CADEE28C280E4754C71C668`。
 - `selftest.py` SHA256：`76AA79B3DB06B1C9DFD2B7D523303438672CF8673DE414F586ECC068ED5BADAE`。
 - `python selftest.py` 结果：**11 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
@@ -139,6 +139,7 @@ echo exit=$LASTEXITCODE
   3. 随机抽 3 个用 PowerShell `Get-Content` 独立数行：`t086 T-20261207-43.md` 台账 164 / PS 164；`t103 T-20261208-10.md` 台账 171 / PS 171；`t121 T-29.md` 台账 25 / PS 25；
   4. 零代码改动：`run_task.py` 与 `selftest.py` 跑前跑后 SHA256 仍为 `C32D5E26…`、`76AA79B3…`；
   5. 总耗时 **114.85 秒**，单卡平均 **0.635 秒**（含 watcher 发现/轮询等待；首卡 07:39:49，末卡 07:41:42），失败数 0。
+- 备注：之后的 Actions run #13 触发了 `selftest.py`，其中 ⑦ 会再生成 1 张 `done\selftest_*.json` 并向 `ledger.csv` 追加 21 行 selftest 记录；因此批量结束后现场为 `done=181 / failed=0 / ledger=442 行`，跑完 CI 后 `done` 与 `ledger` 会再多出这次自检的记录，属正常现象。
 
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 
