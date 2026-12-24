@@ -64,7 +64,8 @@ def py_line_count(p):
     return len(open(p, encoding="utf-8", errors="replace").read().splitlines())
 
 def py_char_count(p):
-    return len(open(p, encoding="utf-8").read())
+    # newline='' 关闭换行归一化，和 PowerShell Get-Content -Raw 一样按磁盘原文计数
+    return len(open(p, encoding="utf-8", newline="").read())
 
 def py_dir_count(p):
     return len(os.listdir(p))

@@ -17,6 +17,7 @@ jobs:
         run: |
           "机器: $env:COMPUTERNAME"
           "用户: $env:USERNAME"
+          "whoami: $env:USERDOMAIN\$env:USERNAME"
 
       # 注意：故意不用 actions/checkout。
       # 本机 D:\调度器 才是唯一真值与台账所在；checkout 会生成第二份副本，导致台账对不上。
