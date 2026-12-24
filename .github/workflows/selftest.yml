@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: 身份（确认跑在本机而不是 GitHub 机房）
-        shell: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File {0}
+        shell: 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath {0} -Raw | Invoke-Expression"'
         run: |
           "机器: $env:COMPUTERNAME"
           "用户: $env:USERNAME"
@@ -21,7 +21,7 @@ jobs:
       # 注意：故意不用 actions/checkout。
       # 本机 D:\调度器 才是唯一真值与台账所在；checkout 会生成第二份副本，导致台账对不上。
       - name: 跑本机一命令全验
-        shell: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File {0}
+        shell: 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-Content -LiteralPath {0} -Raw | Invoke-Expression"'
         run: |
           Set-Location 'D:\调度器'
           $py = (Get-Command python -ErrorAction SilentlyContinue).Source
@@ -30,3 +30,4 @@ jobs:
           & $py selftest.py
           "selftest exit=$LASTEXITCODE"
           exit $LASTEXITCODE
+
