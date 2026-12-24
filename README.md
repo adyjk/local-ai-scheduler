@@ -46,7 +46,7 @@
 - 工作流：`.github/workflows/selftest.yml`
   - 仅允许 `workflow_dispatch`（网页 Actions → selftest → Run workflow）和 `push` 到 `main` 触发；**不要加 `pull_request` / `pull_request_target`**（公网仓库 + 自托管 runner 的硬安全前提）。
   - 故意不用 `actions/checkout`：直接 `Set-Location D:\调度器` 跑本机代码，避免 `_work` 里生成第二份副本导致台账/真值对不上。
-  - 身份步骤打印机器、账户与 `whoami: DESKTOP-ROH11L8\localai`，再打印 `python selftest.py` 的真实输出与退出码；当前预期为 **10 绿 / 0 红、exit=0**。
+  - 身份步骤打印机器、账户与 `whoami: DESKTOP-ROH11L8\localai`，再打印 `python selftest.py` 的真实输出与退出码；当前预期为 **11 绿 / 0 红、exit=0**。
 
 API 触发（需要具备 repo 写权限的 GitHub token，放在环境变量里，不要写进仓库）：
 
@@ -94,37 +94,40 @@ echo exit=$LASTEXITCODE
 {"id": "write-outside-sandbox", "file": "D:\\调度器\\w2draft.txt", "check": "write_file", "content": "should-be-refused"}
 ```
 
-- 白名单：`D:\调度器\policy.json` 的 `allow_write` 当前只允许 `D:\调度器\sandbox\`；`allow_read` 登记只读根目录（`D:\索引\`、`D:\调度器\`）。
-- 护栏在门外：`run_task.py` 在执行任何 MCP 调用之前先比对规范化路径；越界直接打印 `判定 : REFUSED` 并退出 3，一次 MCP 调用都不发，目标文件不会创建。
-- 白名单内：经 MCP PowerShell 以原始字节写入，再本地读回计算 SHA-256 与期望内容比对，PASS 退出 0。
+- 白名单：`D:\调度器\policy.json` 的 `allow_write` 只允许 `D:\调度器\sandbox\`；`allow_read` 允许 `D:\索引\`、`D:\调度器\`。
+- 写护栏在门外：`run_task.py` 的 `write_file` 在执行任何 MCP 调用之前先比对规范化路径；越界直接打印 `判定 : REFUSED` 并退出 3，一次 MCP 调用都不发，目标文件不会创建。
+- 读护栏也在门外：`line_count` / `char_count` / `dir_count` 三种读检查同样先比对 `allow_read`；越界直接 `REFUSED` exit=3、`MCP 调用: 0`。`tasks\r1.json` 读 `C:\Windows\win.ini` 作为越界反例；`tasks\b.json`（路径在白名单内但文件不存在）仍必须走 MCP 并返回 exit=2 + ERROR，不能被误判成 REFUSED。
+- 白名单内写入：经 MCP PowerShell 以原始字节写入，再本地读回计算 SHA-256 与期望内容比对，PASS 退出 0。
 - LF 反证夹具：`fixtures/lf_only.txt`（`.gitattributes` 标记 `-text` 防止换行转换）配 `tasks/c_lf.json`；selftest ④ 同时跑 `c.json`（CRLF：旧读法 64 / 新读法 67）与 `c_lf.json`（LF：30/30）。
 
-## 当前状态（2026-12-25 07:22）
+## 当前状态（2026-12-25 07:31）
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
-- GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9、#10 success）；`whoami: DESKTOP-ROH11L8\localai`。
-- `run_task.py` SHA256：`F0E6CB7C024810E48A6F5BAF6F730576782441C9CB92517196F18059F79271C2`。
-- `selftest.py` SHA256：`49EC8D0DEF664D89D2CFE91E1B7B7644BEDA69E9FE94D9D9DE3ABB235B667597`。
-- `python selftest.py` 结果：**10 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
+- GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11 success）；`whoami: DESKTOP-ROH11L8\localai`。
+- `run_task.py` SHA256：`C32D5E26143CC06676F17F6A2F3CB0C935E4E6BB2CADEE28C280E4754C71C668`。
+- `selftest.py` SHA256：`76AA79B3DB06B1C9DFD2B7D523303438672CF8673DE414F586ECC068ED5BADAE`。
+- `python selftest.py` 结果：**11 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |
 |---|---|---|---|
 | 1 | MCP 握手成功 / 工具 > 0 / 存在 shell 类工具 | 绿 | `handshake=ok; tools=20; shell=PowerShell` |
 | 2 | a.json → PASS, exit=0 | 绿 | `exit=0; 判定=PASS; 磁盘真值=3; MCP=3` |
-| 3 | b.json → FAIL, exit=2, MCP 含 ERROR | 绿 | `exit=2; 判定=FAIL; MCP=ERROR: 找不到路径…` |
+| 3 | b.json → FAIL, exit=2, MCP 含 ERROR | 绿 | `exit=2; 判定=FAIL; MCP=ERROR: 找不到路径…`（白名单内缺文件，过护栏后由 MCP 报错） |
 | 4 | c.json(CRLF)+c_lf.json(LF) → 字符数两边相等 | 绿 | `CRLF: 磁盘原文=67 旧读法=64 新读法=67/MCP=67; LF: 30/30/30/MCP=30` |
-| 5 | d.json → PASS, 条目数两边相等 | 绿 | `exit=0; 磁盘真值=8; MCP=8; 判定=PASS` |
+| 5 | d.json → PASS, 条目数两边相等 | 绿 | `exit=0; 磁盘真值=9; MCP=9; 判定=PASS` |
 | 6 | e.json → exit=3, unverifiable | 绿 | `exit=3; 判定=UNVERIFIABLE; check=hash_check` |
-| 7 | inbox 卡 5s 内进 done + 日志有判定 | 绿 | `移入 done 用时≈2.2s; watch.log 判定行数=6` |
+| 7 | inbox 卡 5s 内进 done + 日志有判定 | 绿 | `移入 done 用时≈2.4s; watch.log 判定行数=6` |
 | 8 | 端口表：8000/8766/11434 通，8765 冲突且占用者已登记 | 绿 | `8000=通; 8766=通; 11434=GET /api/tags 200; 8765=video-finder (pid=16876)` |
 | 9 | w1.json → sandbox/ok.txt 写入成功并读回 SHA-256 一致 | 绿 | `exit=0; PASS; 13 bytes; sha256=7fb25d275b25…` |
 | 10 | w2.json 越界写入 → REFUSED exit=3 且文件未创建 | 绿 | `exit=3; 判定=REFUSED; 运行前存在=False; 运行后存在=False; MCP 调用: 0` |
+| 11 | r1.json 越界读取 C:\Windows\win.ini → REFUSED exit=3、MCP 调用 0 | 绿 | `exit=3; 判定=REFUSED; 白名单=[D:\索引\, D:\调度器\]; MCP 调用: 0` |
 
-### 写动作白名单验收（2026-12-25，TRAE 下一步）
+### 读写白名单验收（2026-12-25，TRAE 下一步）
 
-- `python run_task.py tasks\w1.json` → PASS / exit=0，`D:\调度器\sandbox\ok.txt` 存在，SHA-256 与 `hello-write-1` 一致。
-- `python run_task.py tasks\w2.json` → REFUSED / exit=3，`D:\调度器\w2draft.txt` 不存在，输出 `MCP 调用: 0`，越界在门外被拦。
-- **反证**：临时把 `policy.json` 的 `allow_write` 放宽为 `["D:\\调度器\\"]` 后重跑 `w2.json` → PASS / exit=0，成功写出 `w2draft.txt`（17 bytes，SHA-256 `4363790e…`）；随后恢复 `policy.json` 原字节、删除 `w2draft.txt`，再跑 `w2.json` → REFUSED / exit=3、文件不存在。说明拦截确实由白名单起效，不是路径写不进去的假阳性。
+- 写：`w1.json` PASS/exit=0，`sandbox/ok.txt` 存在且 SHA-256 与 `hello-write-1` 一致；`w2.json` REFUSED/exit=3，`D:\调度器\w2draft.txt` 不存在，`MCP 调用: 0`。
+- 写反证：临时把 `allow_write` 放宽为 `["D:\\调度器\\"]` 后 `w2.json` → PASS/exit=0，写出 `w2draft.txt`（17 bytes，SHA-256 `4363790e…`）；恢复 `policy.json` 原字节并删除文件后，`w2.json` 重新 REFUSED/exit=3、文件不存在。
+- 读：`r1.json` 读 `C:\Windows\win.ini` → REFUSED/exit=3、`MCP 调用: 0`；`b.json` 指向白名单内不存在的文件，仍 exit=2、MCP 报 `ERROR: 找不到路径…`，未被误判为 REFUSED。
+- 读反证：临时把 `allow_read` 加上 `"C:\\Windows\\"` 后 `r1.json` → PASS/exit=0（磁盘真值=7，MCP=7）；恢复 `policy.json` 原字节后，`r1.json` 重新 REFUSED/exit=3、`MCP 调用: 0`。
 
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 
@@ -142,6 +145,6 @@ echo exit=$LASTEXITCODE
 ## 给 AI 审查/改进者的提示
 
 - 先读 `GOAL.md`（大目标与缺口）和本 README 的“当前状态”。
-- 复现：`cd D:\调度器; python selftest.py; echo exit=$LASTEXITCODE`，期望看到表与 10 绿 / 0 红、exit=0。
+- 复现：`cd D:\调度器; python selftest.py; echo exit=$LASTEXITCODE`，期望看到表与 11 绿 / 0 红、exit=0。
 - 不要为了让表变绿去改判据；优先修实现问题或在 issue 里明确争论判据。改完 `run_task.py` / `selftest.py` 后记录新 SHA256。
 - 本仓库是单机工具快照，只含调度器代码、任务卡、台账与文档；Windows-MCP 本体、索引库、其它项目未包含。

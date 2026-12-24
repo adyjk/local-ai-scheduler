@@ -197,6 +197,28 @@ def main():
         record(tid, path, "", "unknown check: " + check, "unverifiable")
         sys.exit(3)
 
+    # 读护栏：动手前先比对 policy.json 的 allow_read；越界直接 REFUSED，MCP 调用 0
+    try:
+        roots = load_policy().get("allow_read", [])
+    except Exception as e:
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    :", check)
+        print("判定    : FAIL")
+        print("原因    : 读取 policy.json 失败，拒绝读取：%s" % e)
+        record(tid, path, "", "policy error: %s" % e, "FAIL")
+        sys.exit(2)
+
+    if not within_roots(path, roots):
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    :", check)
+        print("白名单  :", roots)
+        print("MCP 调用: 0（路径越界，门内不接触执行层）")
+        print("判定    : REFUSED")
+        record(tid, path, "", "REFUSED: path outside allow_read", "REFUSED")
+        sys.exit(3)
+
     ps_fn, py_fn, is_ok_path = CHECKS[check]
 
     post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {

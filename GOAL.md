@@ -37,7 +37,7 @@
 
 1. **感知层未接入**：调度器还不会自己看——`run_task.py` 直接假定「用 PowerShell 数行数」，没有「先问 `D:\索引` 控件树或 MCP Snapshot 确认对象存在」的前置步骤。
 2. **记忆层未接入**：`index.db` / `mem0-local` / `DECISIONS.md` 三级都还没被调度器读写；每件活都是零记忆冷启动，同类活无法复用上次结论。
-3. **权限分级（部分落地，2026-12-25）**：`projects.json` 已标 read/write/danger；调度器新增 `policy.json` 的 `allow_write` 路径白名单，`write_file` 在任何 MCP 调用前拦截越界路径（REFUSED exit=3），并由 selftest ⑨/⑩ 验收 + 放宽白名单反证。尚未完成：按 `projects.json` 的 danger 级别做项目级调用准入（Windows-MCP 仍可被直接调用）。
+3. **权限分级（部分落地，2026-12-25）**：`projects.json` 已标 read/write/danger；调度器新增 `policy.json` 的 `allow_write` / `allow_read` 路径白名单，`write_file` 与 `line_count`/`char_count`/`dir_count` 都在任何 MCP 调用前拦截越界路径（REFUSED exit=3、`MCP 调用: 0`），由 selftest ⑨/⑩/⑪ 验收并做放宽白名单反证。尚未完成：按 `projects.json` 的 danger 级别做项目级调用准入（Windows-MCP 仍可被直接调用）。
 
 ## 5. 已知缺陷
 

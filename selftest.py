@@ -415,6 +415,20 @@ def c10():
           mcp_line, out.strip()],
          "absent" if not exists else "present", "exit=%d %s" % (rc, v))
 
+# ---------- ⑪ r1 越界读取被拒（MCP 调用 0） ----------
+def c11():
+    spec = json.load(open(os.path.join(BASE, "tasks", "r1.json"), encoding="utf-8"))
+    path = spec["file"]
+    rc, out = run_card("r1.json")
+    v = field(out, "判定")
+    mcp_line = next((ln.strip() for ln in out.splitlines() if "MCP 调用" in ln), "")
+    no_mcp = "MCP 调用: 0" in out
+    ok = rc == 3 and v == "REFUSED" and no_mcp
+    emit("⑪", "r1.json 越界读取被拒（MCP 调用 0）", ok,
+         ["exit=%d 判定=%s 目标=%s" % (rc, v, path),
+          "MCP 调用行=%s" % (mcp_line or "（未找到）"),
+          out.strip()], "REFUSED", "exit=%d %s" % (rc, v))
+
 # ---------- 汇总 ----------
 def pad(s, n):
     w = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
@@ -423,7 +437,7 @@ def pad(s, n):
 def main():
     c1(); c2(); c3(); c4()
     cmp_card("⑤", "d.json 条目数相等", "d.json", "条目数")
-    c6(); c7(); c8(); c9(); c10()
+    c6(); c7(); c8(); c9(); c10(); c11()
 
     print("\n" + "=" * 88)
     print(pad("序号", 6) + pad("判据", 32) + pad("结果", 8) + "实测")
