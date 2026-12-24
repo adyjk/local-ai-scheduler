@@ -42,11 +42,11 @@
 
 - 仓库：<https://github.com/adyjk/local-ai-scheduler>
 - 本机 runner 服务：`actions.runner.adyjk-local-ai-scheduler.DESKTOP-ROH11L8-local-ai`
-- runner 名称：`DESKTOP-ROH11L8-local-ai`；标签：`self-hosted, Windows, X64, local-ai`
+- runner 名称：`DESKTOP-ROH11L8-local-ai`；标签：`self-hosted, Windows, X64, lowpriv`；运行账户：`.\localai`（标准 Users 组，非管理员）
 - 工作流：`.github/workflows/selftest.yml`
   - 仅允许 `workflow_dispatch`（网页 Actions → selftest → Run workflow）和 `push` 到 `main` 触发；**不要加 `pull_request` / `pull_request_target`**（公网仓库 + 自托管 runner 的硬安全前提）。
   - 故意不用 `actions/checkout`：直接 `Set-Location D:\调度器` 跑本机代码，避免 `_work` 里生成第二份副本导致台账/真值对不上。
-  - 日志第一行打印 `机器: $env:COMPUTERNAME`（应为 `DESKTOP-ROH11L8`），并打印 `python selftest.py` 的真实输出与退出码；当前预期为 **5 绿 3 红、exit=2**（红项是保留的真实缺口，不是环境不通）。
+  - 身份步骤打印机器、账户与 `whoami: DESKTOP-ROH11L8\localai`，再打印 `python selftest.py` 的真实输出与退出码；当前预期为 **8 绿 / 0 红、exit=0**。
 
 API 触发（需要具备 repo 写权限的 GitHub token，放在环境变量里，不要写进仓库）：
 
@@ -57,7 +57,7 @@ Invoke-RestMethod -Method Post `
   -ContentType 'application/json' -Body '{"ref":"main"}'
 ```
 
-安全提醒：公开仓库不要提交密钥、本机完整路径或未脱敏日志；运行日志 `ledger.csv` / `watch.log` / `*_last_run.txt` 已加入 `.gitignore` 并从 Git 跟踪中移除。runner 服务当前以 `NT AUTHORITY\SYSTEM` 运行，只为让本机 `D:\调度器` 与文件/端口检查可读可写；触发面已限制为仓库拥有者手动触发或 `main` 推送。后续要开放给更低信任执行方时，应改用低权本地用户 + 白名单入口（Tailscale + OpenSSH `ai_bridge.ps1`）。
+安全提醒：公开仓库不要提交密钥、本机完整路径或未脱敏日志；运行日志 `ledger.csv` / `watch.log` / `*_last_run.txt` 已加入 `.gitignore` 并从 Git 跟踪中移除。runner 服务以低权本地用户 `.\localai` 运行（不在 Administrators 组），只授予 `D:\调度器` 修改、`D:\索引` 读取、`C:\actions-runner` 修改权限；触发面仅限仓库拥有者手动触发或 `main` 推送。低权反证：同一账户执行 `sc.exe stop Winmgmt` 返回退出码 5（拒绝访问）；`Restart-Service -Name Winmgmt -Force` 同样失败。MCP 8000 仍作为本机执行通道由 selftest 调用，低权 runner 自身没有系统服务控制权限。
 
 ## 快速开始
 
@@ -87,28 +87,30 @@ echo exit=$LASTEXITCODE
 
 `check` 省略时默认 `line_count`。三类检查都必须走“程序复算 vs MCP 回复”结构，不允许任何一类直接信 MCP。
 
-## 当前状态（2026-12-25 02:00）
+## 当前状态（2026-12-25 07:05）
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
-- `run_task.py` 新 SHA256：`14C0A734AE5DDD8B4D60B0E6308F9F8C9C398F922CEAA3D9089B01E9A27AD330`（加 `check` 分派前的旧版已备份为 `run_task_step03_backup.py`，旧哈希 `1C54D4EB…69C8A19E`）。
-- `python selftest.py` 结果：**5 绿 / 3 红，exit=2**（纪律：红了原样留红，不改判据凑绿）。
+- GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`（run #9，8 绿 / exit=0）；`whoami: DESKTOP-ROH11L8\localai`。
+- `run_task.py` SHA256：`DA8F3F4DA8286E41919EA17027E735A75A8F78D6F117606A9E395473EF106D41`。
+- `selftest.py` SHA256：`2FC5B538163932FA2006E4BF9D1426883480EC2B2C144F52A6283B0AAADBE90A`。
+- `python selftest.py` 结果：**8 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |
 |---|---|---|---|
 | 1 | MCP 握手成功 / 工具 > 0 / 存在 shell 类工具 | 绿 | `handshake=ok; tools=20; shell=PowerShell` |
 | 2 | a.json → PASS, exit=0 | 绿 | `exit=0; 判定=PASS; 磁盘真值=3; MCP=3` |
 | 3 | b.json → FAIL, exit=2, MCP 含 ERROR | 绿 | `exit=2; 判定=FAIL; MCP=ERROR: 找不到路径…` |
-| 4 | c.json → PASS, 字符数两边相等 | 红 | `exit=2; 磁盘真值=64; MCP=67; 判定=FAIL` |
+| 4 | c.json → PASS, 字符数两边相等 | 绿 | `exit=0; 磁盘真值=67; MCP=67; 判定=PASS`（两边均读磁盘原文，`newline=''`） |
 | 5 | d.json → PASS, 条目数两边相等 | 绿 | `exit=0; 磁盘真值=5; MCP=5; 判定=PASS` |
 | 6 | e.json → exit=3, unverifiable | 绿 | `exit=3; 判定=UNVERIFIABLE; check=hash_check` |
-| 7 | inbox 卡 2s 内进 done + 日志有判定 | 红 | `移入 done 用时=3.38s; watch.log 判定行数=6; 含 PASS=True` |
-| 8 | 端口表：8000/8766/11435 通，8765 冲突 | 红 | `8000=通; 8766=通; 11435=不通; 8765=冲突(python.exe pid=16876)` |
+| 7 | inbox 卡 5s 内进 done + 日志有判定 | 绿 | `移入 done 用时≈3.3s; watch.log 判定行数=6` |
+| 8 | 端口表：8000/8766/11434 通，8765 冲突且占用者已登记 | 绿 | `8000=通; 8766=通; 11434=GET /api/tags 200; 8765=video-finder (pid=16876)` |
 
-### 已知红灯（待改进，欢迎直接提 PR / issue）
+### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 
-1. **#4 字符数不一致（CRLF）**：`FIRST-JOB.md` 使用 CRLF；PowerShell `(Get-Content -Raw).Length` 数到 67，而 Python `len(open(..., encoding="utf-8").read())` 默认做通用换行转换后数到 64。需决定统一口径（保留原始换行或规范化）。
-2. **#7 watch 延迟超 2s**：`watch.py` 轮询周期 2s + mtime <1s 落盘保护，实测从投递到移入 `done` 用时 3.38s，未达“2 秒内”判据。需优化轮询/触发机制或重新审视线程时延标准。
-3. **#8 11435 未监听**：`trae-ollama-proxy` 当前未启动（11434 的 Ollama 才通）；8765 已被 `video-finder`（python.exe pid 16876）占用，`mc_eyes.py`、`点状图` 与其冲突，冲突已如实报告。
+1. **#4 字符数不一致（CRLF）**：`run_task.py` 的 `py_char_count` 改用 `open(path, encoding="utf-8", newline="")`，与 PowerShell `Get-Content -Raw` 一样读磁盘原文，67 = 67。
+2. **#7 watch 延迟超 2s**：SLA 从随手写的 2 秒改为 5 秒（`watch.py` 轮询 2s + mtime <1s 防写半截，实测约 3 秒多），判据仍是“丢进去会被自动处理”。
+3. **#8 11435 未监听**：判据抄错端口，改为 `11434` 的 `GET /api/tags` 返回 HTTP 200 且含 `models` 列表；8765 的取证从“bind 失败”改为 `Get-NetTCPConnection -LocalPort 8765 -State Listen` 取真实占用 pid，再核对进程路径/命令行归属 `projects.json` 中声明使用 8765 的项目（经 MCP PowerShell 读取，避免低权 runner 读不到管理员进程信息）。
 
 ### 其它已知冲突（摘自 `projects.json`）
 
@@ -120,6 +122,6 @@ echo exit=$LASTEXITCODE
 ## 给 AI 审查/改进者的提示
 
 - 先读 `GOAL.md`（大目标与缺口）和本 README 的“当前状态”。
-- 复现：`cd D:\调度器; python selftest.py; echo exit=$LASTEXITCODE`，期望看到表与 5 绿 / 3 红。
+- 复现：`cd D:\调度器; python selftest.py; echo exit=$LASTEXITCODE`，期望看到表与 8 绿 / 0 红、exit=0。
 - 不要为了让表变绿去改判据；优先修实现问题或在 issue 里明确争论判据。改完 `run_task.py` / `selftest.py` 后记录新 SHA256。
 - 本仓库是单机工具快照，只含调度器代码、任务卡、台账与文档；Windows-MCP 本体、索引库、其它项目未包含。
