@@ -1,0 +1,102 @@
+# Local AI Scheduler（D:\调度器）
+
+一个跑在 Windows 真机上的本地 AI 调度/执行/验收最小闭环：
+
+```
+任务 JSON → inbox\ → watch.py（常驻轮询）→ run_task.py → Windows-MCP（PowerShell）
+                                                │
+                         本地独立复算 vs MCP 回复 → 判定 PASS / FAIL / UNVERIFIABLE
+                                                │
+                               done\ / failed\ + ledger.csv + watch.log
+```
+
+核心原则：**换一件同类的活，不改代码**。执行方不能给自己发合格证，验收挂在调度之下；所有判定都要写进 `ledger.csv` 台账，口头 PASS 不算。
+
+## 目录
+
+| 文件 | 作用 |
+|---|---|
+| `watch.py` | 文件监听执行器：每 2 秒扫描 `inbox\*.json`（mtime < 1s 视为仍在写，跳过），调用 `run_task.py`；返回 0 → `done\`，非 0 → `failed\`；过程逐行写 `watch.log`。支持 `--once`。 |
+| `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count`；通过 Windows-MCP 的 PowerShell 取回结果，本地 Python 独立复算，写入 `ledger.csv`。PASS 退出 0，FAIL 退出 2，未知 check 一律 `unverifiable` 退出 3。 |
+| `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
+| `selftest.py` | 一命令全验：`python selftest.py` 跑八条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
+| `tasks\a.json` ~ `e.json` | 五张任务卡：正例（行数）、缺失文件反例、字符数、目录条目数、未知 check。 |
+| `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`。 |
+| `watch.log` / `selftest_last_run.txt` | 自动执行日志 / 最近一次全验表。 |
+| `GOAL.md` | 大目标、分层、缺口与下一步判据（由 TRAE 宝给出）。 |
+| `projects.json` | 本机 AI 相关项目登记表（路径、端口、探活、权限级别 read/write/danger）。 |
+| `docs/shots/` | 每一步验收的分享图（step01 ~ step05）。 |
+
+## 运行条件
+
+- Windows 10/11 真机，Python 3.13（`python --version`）。
+- Windows-MCP 0.8.5 后台常驻：`http://127.0.0.1:8000/mcp`（streamable-http，仅回环）。
+  - 协议：先 `initialize`（`protocolVersion: 2025-03-26`），再 `notifications/initialized`，最后 `tools/list` / `tools/call`。
+  - 响应是 SSE，需归一化 `\r\n` 并允许 `notifications/initialized` 的 202 空响应。
+  - PowerShell 工具返回外层 `Status Code` 恒 0，唯一可信判定源是 `Response:` 字段。
+- 当前机器上 Windows-MCP 安装、启动脚本、日志的位置见 `projects.json` 与早期文档。
+
+## 快速开始
+
+```powershell
+cd D:\调度器
+
+# 1) 常驻监听（单独窗口或后台）
+python watch.py
+
+# 2) 派活：把任务卡丢进 inbox\
+copy tasks\a.json inbox\001.json
+copy tasks\b.json inbox\002.json
+
+# 3) 一命令全验
+python selftest.py
+echo exit=$LASTEXITCODE
+```
+
+任务卡格式：
+
+```json
+{"id": "lines-first-job", "file": "D:\\索引\\data\\outbox\\FIRST-JOB.md"}
+{"id": "chars-first-job", "file": "D:\\索引\\data\\outbox\\FIRST-JOB.md", "check": "char_count"}
+{"id": "entries-tasks", "file": "D:\\调度器\\tasks", "check": "dir_count"}
+{"id": "hash-unknown-check", "file": "D:\\索引\\data\\outbox\\FIRST-JOB.md", "check": "hash_check"}
+```
+
+`check` 省略时默认 `line_count`。三类检查都必须走“程序复算 vs MCP 回复”结构，不允许任何一类直接信 MCP。
+
+## 当前状态（2026-12-25 02:00）
+
+- `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
+- `run_task.py` 新 SHA256：`14C0A734AE5DDD8B4D60B0E6308F9F8C9C398F922CEAA3D9089B01E9A27AD330`（加 `check` 分派前的旧版已备份为 `run_task_step03_backup.py`，旧哈希 `1C54D4EB…69C8A19E`）。
+- `python selftest.py` 结果：**5 绿 / 3 红，exit=2**（纪律：红了原样留红，不改判据凑绿）。
+
+| # | 判据 | 结果 | 实际输出 |
+|---|---|---|---|
+| 1 | MCP 握手成功 / 工具 > 0 / 存在 shell 类工具 | 绿 | `handshake=ok; tools=20; shell=PowerShell` |
+| 2 | a.json → PASS, exit=0 | 绿 | `exit=0; 判定=PASS; 磁盘真值=3; MCP=3` |
+| 3 | b.json → FAIL, exit=2, MCP 含 ERROR | 绿 | `exit=2; 判定=FAIL; MCP=ERROR: 找不到路径…` |
+| 4 | c.json → PASS, 字符数两边相等 | 红 | `exit=2; 磁盘真值=64; MCP=67; 判定=FAIL` |
+| 5 | d.json → PASS, 条目数两边相等 | 绿 | `exit=0; 磁盘真值=5; MCP=5; 判定=PASS` |
+| 6 | e.json → exit=3, unverifiable | 绿 | `exit=3; 判定=UNVERIFIABLE; check=hash_check` |
+| 7 | inbox 卡 2s 内进 done + 日志有判定 | 红 | `移入 done 用时=3.38s; watch.log 判定行数=6; 含 PASS=True` |
+| 8 | 端口表：8000/8766/11435 通，8765 冲突 | 红 | `8000=通; 8766=通; 11435=不通; 8765=冲突(python.exe pid=16876)` |
+
+### 已知红灯（待改进，欢迎直接提 PR / issue）
+
+1. **#4 字符数不一致（CRLF）**：`FIRST-JOB.md` 使用 CRLF；PowerShell `(Get-Content -Raw).Length` 数到 67，而 Python `len(open(..., encoding="utf-8").read())` 默认做通用换行转换后数到 64。需决定统一口径（保留原始换行或规范化）。
+2. **#7 watch 延迟超 2s**：`watch.py` 轮询周期 2s + mtime <1s 落盘保护，实测从投递到移入 `done` 用时 3.38s，未达“2 秒内”判据。需优化轮询/触发机制或重新审视线程时延标准。
+3. **#8 11435 未监听**：`trae-ollama-proxy` 当前未启动（11434 的 Ollama 才通）；8765 已被 `video-finder`（python.exe pid 16876）占用，`mc_eyes.py`、`点状图` 与其冲突，冲突已如实报告。
+
+### 其它已知冲突（摘自 `projects.json`）
+
+- 8765：`video-finder` 实际占用；`D:\电脑操控\mc_eyes.py`、`D:\点状图` viewer 默认也用 8765。
+- 8766：`D:\点状图\run_spacetime.py` 默认与 `D:\索引` 的 HTTP 8766 冲突。
+- `D:\tools\ai_scheduler.py --web` 与本项目都叫调度器，端口 8081，仅靠 id 区分。
+- Windows-MCP 8000 无鉴权且暴露 PowerShell / Registry / FileSystem，权限级别标为 `danger`。
+
+## 给 AI 审查/改进者的提示
+
+- 先读 `GOAL.md`（大目标与缺口）和本 README 的“当前状态”。
+- 复现：`cd D:\调度器; python selftest.py; echo exit=$LASTEXITCODE`，期望看到表与 5 绿 / 3 红。
+- 不要为了让表变绿去改判据；优先修实现问题或在 issue 里明确争论判据。改完 `run_task.py` / `selftest.py` 后记录新 SHA256。
+- 本仓库是单机工具快照，只含调度器代码、任务卡、台账与文档；Windows-MCP 本体、索引库、其它项目未包含。

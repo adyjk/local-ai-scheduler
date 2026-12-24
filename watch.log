@@ -1,0 +1,20 @@
+01:39:42 watcher 启动 inbox=D:\调度器\inbox
+01:39:47 [001.json] exit=0
+01:39:47     任务    : lines-first-job
+01:39:47     文件    : D:\索引\data\outbox\FIRST-JOB.md
+01:39:47     磁盘真值: 3
+01:39:47     MCP 回复: 3
+01:39:47     判定    : PASS
+01:39:47 [002.json] exit=2
+01:39:47     任务    : lines-missing
+01:39:47     文件    : D:\调度器\_不存在.txt
+01:39:48     磁盘真值: （文件不存在）
+01:39:48     MCP 回复: ERROR: 找不到路径“D:\调度器\_不存在.txt”，因为该路径不存在。
+01:39:48     判定    : FAIL
+02:00:12 [selftest7_020009.json] exit=0
+02:00:12     任务    : lines-first-job
+02:00:12     文件    : D:\索引\data\outbox\FIRST-JOB.md
+02:00:12     校验    : line_count
+02:00:12     磁盘真值: 3
+02:00:13     MCP 回复: 3
+02:00:13     判定    : PASS

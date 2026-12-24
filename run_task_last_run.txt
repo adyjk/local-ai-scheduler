@@ -1,0 +1,11 @@
+run_task.py 验收记录（2026-12-25）
+SHA256: 1C54D4EBDC183BC8CB0C23A05BB786DF3670F042D8FDBECF213356CB69C8A19E
+两次运行之间脚本未改动: True
+
+a.json: EXIT=0, PASS（truth=3, MCP=3）
+b.json: EXIT=2, FAIL（MCP 回复包含 ERROR，非静默 0）
+
+ledger.csv:
+ts,task,file,truth,mcp,verdict
+2026-12-25 01:32:20,lines-first-job,D:\索引\data\outbox\FIRST-JOB.md,3,3,PASS
+2026-12-25 01:32:21,lines-missing,D:\调度器\_不存在.txt,,ERROR: 找不到路径“D:\调度器\_不存在.txt”，因为该路径不存在。,FAIL

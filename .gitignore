@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+watch.pid
+watch_console.log
+watch_console.err
+inbox/
+done/
+failed/
+_probe.txt
+.pytest_cache/

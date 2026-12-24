@@ -1,0 +1,154 @@
+[
+  {
+    "id": "windows-mcp",
+    "路径": "C:\\Users\\Administrator\\AppData\\Roaming\\uv\\tools\\windows-mcp（uv tool 安装，无源码目录）",
+    "启动命令": "C:\\Users\\Administrator\\AppData\\Roaming\\uv\\tools\\windows-mcp\\Scripts\\windows-mcp.exe serve --transport streamable-http --host 127.0.0.1 --port 8000",
+    "端口": 8000,
+    "探活方式": "POST http://127.0.0.1:8000/mcp 先 initialize 再 tools/list，期望返回 20 个工具（App/DisplayInventory/PowerShell/FileSystem/Snapshot/Screenshot/Click/Type/Scroll/Move/Shortcut/Wait/WaitFor/Scrape/MultiSelect/MultiEdit/Clipboard/Process/Notification/Registry）；只看 tools/list 的 result，不看外层 Status Code（恒 0）",
+    "能力动作列表": [
+      "Screenshot / Snapshot：屏幕与控件快照",
+      "Click / Type / Scroll / Move / Shortcut / MultiSelect / MultiEdit：键鼠与文本操作",
+      "PowerShell / FileSystem：任意命令执行与文件读写",
+      "Registry：注册表读写",
+      "Clipboard / Process / App / DisplayInventory / Notification / Scrape / Wait / WaitFor"
+    ],
+    "权限级别": "danger",
+    "产物目录": null,
+    "备注": "判 danger 的理由：同时暴露 PowerShell（任意命令）、Registry（注册表读写）、FileSystem（写盘），且 8000 端口无任何鉴权（0.8.5），本机任意进程可直接调用，等于把整机控制权裸露。另：工具返回里外层 Status Code 恒 0，验证只能读 Response 字段（probe1.py 已实测）。"
+  },
+  {
+    "id": "索引",
+    "路径": "D:\\索引",
+    "启动命令": "D:\\索引\\.venv\\Scripts\\python.exe -m app.cli serve-http",
+    "端口": 8766,
+    "探活方式": "GET http://127.0.0.1:8766/health → 200，body 含 \"service\":\"local-file-index\" 且 models_ready.embed/rerank 为 true（已实测）",
+    "能力动作列表": [
+      "GET /health：健康与模型就绪",
+      "POST /search：index.db（约 1.3 GB）全文/语义检索",
+      "POST /read：按路径读文件",
+      "POST /ask、GET /chat：本地模型问答（INDEX_ASK_TOKEN 设置后需 X-Ask-Token）",
+      "app\\ui_tools.py：windows/elements/find/act/observe，控件树与窗口枚举（只读，不写 index.db）",
+      "tools\\uia_explorer.py：UIA 控件树导出",
+      "eyes.py：截图/看图 → Markdown 表格或阅读笔记",
+      "tools\\dispatcher.py：动作表驱动的 UI 验收（passed/failed/unverifiable）",
+      "tools\\regress_pick.py：提示词回归（5 句，必须返 0）",
+      "tools\\calc.py：手写算式识别/计算"
+    ],
+    "权限级别": "read",
+    "产物目录": "D:\\索引\\data\\outbox（结果）、D:\\索引\\data\\cards（工单）、D:\\索引\\logs",
+    "备注": "主用途是只读感知与检索，故记 read；但 dispatcher.py 的 act 与 ui_tools 的 act 会落 UIA/键鼠动作，若被调度器当执行方调用，该条目应临时升级到 write 并单独记账。"
+  },
+  {
+    "id": "电脑操控",
+    "路径": "D:\\电脑操控",
+    "启动命令": "winin.py 为库（无独立服务）；抓帧服务用 start_eyes.bat → python mc_eyes.py --fps 25 --w 1280 --port 8765 --archive 10",
+    "端口": 8765,
+    "探活方式": "Get-CimInstance Win32_Process 查命令行含 mc_eyes.py；或 GET http://127.0.0.1:8765/state.json 校验返回体是 EYES 状态。注意：当前 8765 被 video-finder 占用（pid 16876），直接探活会打到别人身上，必须先确认占用进程命令行",
+    "能力动作列表": [
+      "winin.py：SendInput 底层键盘/鼠标注入",
+      "vcap.py：DXGI 桌面复制抓帧",
+      "mc_eyes.py：MJPEG 实时流 /、单帧 /shot.jpg、状态 /state.json、帧归档",
+      "输入总线\\：键鼠事件总线",
+      "mcbridge.py / mcscreen.py / mc_play.py：游戏侧桥接与回放"
+    ],
+    "权限级别": "danger",
+    "产物目录": "D:\\电脑操控\\_eyes（state.json、归档帧）、D:\\电脑操控\\_rec*（录制）",
+    "备注": "SendInput 是全局注入，可作用于任意前台窗口（含系统对话框），无白名单，故 danger。端口 8765 与 video-finder（实际占用）、点状图 viewer 默认端口三方冲突：MC EYES 现在直接按默认端口启动会起不来。"
+  },
+  {
+    "id": "点状图",
+    "路径": "D:\\点状图",
+    "启动命令": "python D:\\点状图\\run_pipeline.py \"<输入目录>\" --out \"<输出目录>\" --serve（viewer 默认 8765）；另有 run_spacetime.py 默认 8766、run_turntable.py 默认 8767",
+    "端口": 8765,
+    "探活方式": "GET http://127.0.0.1:<端口>/index.html 返回点云 viewer 页面（含「直接双击打开会被浏览器拦截」提示与 poses.json / voxels.bin 拉取逻辑）。默认 8765 已被 video-finder 占用，探活前必须换端口，否则会把 video-finder 的首页当成点云页",
+    "能力动作列表": [
+      "run_pipeline.py：COLMAP/VGGT 重建全流程（pipeline\\*.py，含 keyframes/matching/triangulate/fusion/dense/export）",
+      "run_match.py / run_store.py / run_spacetime.py / run_turntable.py：匹配、入库、时空、转台子流程",
+      "verify_consistency.py：一致性核验",
+      "viewer\\index.html：点云浏览（静态文件 + meta.json / poses.json / voxels.bin）"
+    ],
+    "权限级别": "write",
+    "产物目录": "D:\\点状图\\输出、D:\\点状图\\work、D:\\点状图\\tmp",
+    "备注": "端口三连冲突：viewer 默认 8765（撞 video-finder、MC EYES）；run_spacetime.py 默认 8766（撞 索引 HTTP 8766）；run_turntable.py 默认 8767（当前空闲，实测无监听）。run_pipeline.py 自带「8765 被占就顺延」的兜底，顺延后端口不可预测，登记表里不能写死。"
+  },
+  {
+    "id": "video-finder",
+    "路径": "D:\\video-finder",
+    "启动命令": "python D:\\video-finder\\main.py serve",
+    "端口": 8765,
+    "探活方式": "GET http://127.0.0.1:8765/ → 200（实测页面约 21 KB）；占用进程命令行应为 main.py serve（实测 pid 16876）",
+    "能力动作列表": [
+      "serve：网页界面（config.json 里 host=0.0.0.0、port=8765）",
+      "fetch：采集 B 站/抖音/知乎/贴吧/TapTap",
+      "summarize / search / stats / ask / chat：本地模型打分、摘要、检索、对话",
+      "index：建语义索引（data\\vindex）",
+      "data\\videos.db：主库；data\\memory：mem0 + qdrant 记忆"
+    ],
+    "权限级别": "write",
+    "产物目录": "D:\\video-finder\\data、D:\\video-finder\\export、D:\\video-finder\\logs",
+    "备注": "8765 冲突三方之一，且当前是实际占用者（pid 16876）；config 写的是 0.0.0.0，服务对局域网开放（同网段可直接访问）。它的 data\\memory 是另一套 mem0/qdrant，与 D:\\mem0-local 并存，trae-ollama-proxy 与 D:\\tools\\ai_scheduler.py 都复用它这一套。"
+  },
+  {
+    "id": "trae-ollama-proxy",
+    "路径": "D:\\trae-ollama-proxy",
+    "启动命令": "python D:\\trae-ollama-proxy\\proxy.py",
+    "端口": 11435,
+    "探活方式": "TCP 连 127.0.0.1:11435，GET /api/tags 或 POST /v1/chat/completions（GET/POST 全量转发到 11434 真 Ollama）。当前实测未监听（11434 的 ollama serve 在跑，11435 空）",
+    "能力动作列表": [
+      "给 /v1/chat/completions 注入系统提示（context.txt 项目背景 + video-finder 记忆召回）",
+      "全量转发 GET/POST 到 http://127.0.0.1:11434",
+      "recall_memory：从 d:\\video-finder 的 mem0 召回 top_k=3，失败静默不阻塞"
+    ],
+    "权限级别": "read",
+    "产物目录": null,
+    "备注": "只读 context.txt 与 video-finder 记忆，不改任何文件，故 read；日志仅 apply.log / apply.py 的历史记录。依赖 11434（真 Ollama），与 mem0-local 的 BASE_URL 同为 11434，不是端口冲突但共享上游。"
+  },
+  {
+    "id": "mem0-local",
+    "路径": "D:\\mem0-local",
+    "启动命令": "python D:\\mem0-local\\demo.py（库入口 config.py 的 get_memory；向量库由 D:\\tools\\qdrant\\qdrant.exe 提供）",
+    "端口": 6333,
+    "探活方式": "GET http://127.0.0.1:6333/ → 200（实测 qdrant 1.20.2），且 D:\\mem0-local\\qdrant\\meta.json 中存在 collection aicore_memory；LLM 依赖 127.0.0.1:11434",
+    "能力动作列表": [
+      "add / search：对话级长期记忆（collection aicore_memory）",
+      "history.db：本地历史库",
+      "config.py：Memory 组装（mem0 + qdrant，BASE_URL 指向 11434）"
+    ],
+    "权限级别": "write",
+    "产物目录": "D:\\mem0-local\\qdrant、D:\\mem0-local\\history.db",
+    "备注": "qdrant 监听 0.0.0.0:6333 与 6334（实测），默认无鉴权，同网段可直连读写 collection。另：video-finder\\data\\memory 是第二套 mem0/qdrant，两套记忆并存、互不同步；D:\\tools\\ai_scheduler.py 复用的是 video-finder 那套，不是这套。"
+  },
+  {
+    "id": "地震模拟",
+    "路径": "D:\\地震模拟",
+    "启动命令": "python D:\\地震模拟\\elastic2d.py（单文件求解器，参数与网格/CFL 说明见文件头）",
+    "端口": null,
+    "探活方式": "跑一次后看 D:\\地震模拟\\output\\acceptance_report.txt 是否更新，且 receiver_traces.csv / arrivals.csv / seismogram.png 存在（当前均已在，实测）",
+    "能力动作列表": [
+      "二维 P-SV 弹性波交错网格 4 阶有限差分（时间 2 阶蛙跳）",
+      "自由表面应力镜像（y=0）+ 三边海绵吸收层",
+      "Ricker 子波力源（可指定方向角）",
+      "CFL 稳定限检查（超限报错退出）",
+      "输出地震道、到时、对比图与验收报告"
+    ],
+    "权限级别": "write",
+    "产物目录": "D:\\地震模拟\\output",
+    "备注": "唯一纯计算项目，无端口、无外部依赖，是最适合做「第二类任务」验收样本的候选（产物是 CSV/PNG，可数条目、可算字符）。"
+  },
+  {
+    "id": "调度器",
+    "路径": "D:\\调度器",
+    "启动命令": "python D:\\调度器\\watch.py（常驻，pid 记在 watch.pid，实测 22440；--once 单轮）；自检 python D:\\调度器\\probe1.py；单任务 python D:\\调度器\\run_task.py tasks\\a.json",
+    "端口": null,
+    "探活方式": "watch.pid 里的进程存活 + watch.log 末尾有轮询记录（实测 01:39:42 启动、001.json exit=0、002.json exit=2）；或 run_task.py tasks\\a.json 退出 0、tasks\\b.json 退出 2",
+    "能力动作列表": [
+      "watch.py：轮询 inbox\\*.json，按退出码分流 done\\ / failed\\，写 watch.log",
+      "run_task.py：单任务检查（当前仅「数行数」一种类型），写 ledger.csv，PASS→0 / FAIL→2",
+      "probe1.py：MCP 链路自检（数字对齐 + 反例真报错）",
+      "ledger.csv：唯一验收台账（ts,task,file,truth,mcp,verdict）"
+    ],
+    "权限级别": "write",
+    "产物目录": "D:\\调度器\\ledger.csv、D:\\调度器\\done、D:\\调度器\\failed、D:\\调度器\\watch.log",
+    "备注": "名称与 D:\\tools\\ai_scheduler.py（--web 监听 8081，常驻 asyncio 调度器，复用 video-finder 的 mem0/qdrant）重名，职责也重叠：那个是模型任务队列，这个是文件任务台账。是路径/命名冲突，不是端口冲突，登记时必须靠 id 区分。"
+  }
+]

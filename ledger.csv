@@ -1,0 +1,19 @@
+﻿ts,task,file,truth,mcp,verdict
+2026-12-25 01:32:20,lines-first-job,D:\索引\data\outbox\FIRST-JOB.md,3,3,PASS
+2026-12-25 01:32:21,lines-missing,D:\调度器\_不存在.txt,,ERROR: 找不到路径“D:\调度器\_不存在.txt”，因为该路径不存在。,FAIL
+2026-12-25 01:39:47,lines-first-job,D:\索引\data\outbox\FIRST-JOB.md,3,3,PASS
+2026-12-25 01:39:47,lines-missing,D:\调度器\_不存在.txt,,ERROR: 找不到路径“D:\调度器\_不存在.txt”，因为该路径不存在。,FAIL
+2026-12-25 02:00:07,selftest#1,MCP,MCP握手成功/工具>0/存在shell类工具,handshake=ok; tools=20; shell=PowerShell,PASS
+2026-12-25 02:00:07,lines-first-job,D:\索引\data\outbox\FIRST-JOB.md,3,3,PASS
+2026-12-25 02:00:07,selftest#2,tasks/a.json,"a.json → PASS, exit=0",exit=0; 判定=PASS; 磁盘真值=3; MCP=3,PASS
+2026-12-25 02:00:08,lines-missing,D:\调度器\_不存在.txt,,ERROR: 找不到路径“D:\调度器\_不存在.txt”，因为该路径不存在。,FAIL
+2026-12-25 02:00:08,selftest#3,tasks/b.json,"b.json → FAIL, exit=2, MCP含ERROR",exit=2; 判定=FAIL; MCP=ERROR: 找不到路径“D:\调度器\_不存在.txt”，因为该路径不存在。,PASS
+2026-12-25 02:00:08,chars-first-job,D:\索引\data\outbox\FIRST-JOB.md,64,67,FAIL
+2026-12-25 02:00:09,selftest#4,tasks/c.json,"c.json → PASS, 字符数两边相等",exit=2; 磁盘真值=64; MCP=67; 判定=FAIL; 两边相等=False,RED
+2026-12-25 02:00:09,entries-tasks,D:\调度器\tasks,5,5,PASS
+2026-12-25 02:00:09,selftest#5,tasks/d.json,"d.json → PASS, 条目数两边相等",exit=0; 磁盘真值=5; MCP=5; 判定=PASS; 两边相等=True,PASS
+2026-12-25 02:00:09,hash-unknown-check,D:\索引\data\outbox\FIRST-JOB.md,,unknown check: hash_check,unverifiable
+2026-12-25 02:00:09,selftest#6,tasks/e.json,"e.json → exit=3, unverifiable",exit=3; 判定=UNVERIFIABLE; check=hash_check,PASS
+2026-12-25 02:00:12,lines-first-job,D:\索引\data\outbox\FIRST-JOB.md,3,3,PASS
+2026-12-25 02:00:13,selftest#7,inbox/selftest7,inbox卡2s内进done且watch.log有判定,移入 done\ 用时=3.38s; watch.log 判定行数=6; 含判定=True; 含PASS=True,RED
+2026-12-25 02:00:14,selftest#8,ports,"端口表:8000/8766/11435通,8765冲突",8000=通; 8766=通; 11435=不通; 8765=冲突(python.exe pid=16876),RED
