@@ -232,6 +232,7 @@ def http_get(url, timeout=5.0):
         return r.status, r.read().decode("utf-8", "replace")
 
 def ps_json(script, timeout=20):
+    """本地 PowerShell 读取；低权账号可能拿不到别的用户进程的 Path/CommandLine。"""
     ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
     full = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script
     r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", full],
@@ -241,6 +242,27 @@ def ps_json(script, timeout=20):
     if not out:
         raise RuntimeError("PowerShell 无输出: " + (r.stderr or "")[:300])
     return json.loads(out)
+
+def mcp_ps_json(script):
+    """通过 MCP 的 PowerShell 进程取证：runner 是低权账号时仍能读到完整占用者信息。"""
+    if not SID["v"]:
+        post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-03-26", "capabilities": {},
+            "clientInfo": {"name": "selftest", "version": "1.0"}}})
+        post({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+    r = post({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+              "params": {"name": "PowerShell", "arguments": {"command": script}}})
+    if r.get("error"):
+        raise RuntimeError("MCP 工具报错: %s" % r["error"])
+    txt = "".join(c.get("text", "") for c in r["result"].get("content", []))
+    dec = json.JSONDecoder()
+    for i, ch in enumerate(txt):
+        if ch in "[{":
+            try:
+                return dec.raw_decode(txt[i:])[0]
+            except Exception:
+                continue
+    raise RuntimeError("MCP PowerShell 未返回 JSON: " + txt[:300])
 
 def declared_users(port):
     with open(os.path.join(BASE, "projects.json"), encoding="utf-8") as f:
@@ -285,7 +307,7 @@ foreach ($procId in $ids) {
 }
 ConvertTo-Json -InputObject @($rows) -Compress -Depth 4
 '''
-    rows = ps_json(script)
+    rows = mcp_ps_json(script)
     if isinstance(rows, dict):
         rows = [rows]
     return rows or []
