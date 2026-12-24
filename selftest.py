@@ -1,4 +1,4 @@
-import csv, json, os, socket, subprocess, sys, time, unicodedata
+import csv, json, os, socket, subprocess, sys, time, unicodedata, hashlib
 import urllib.request, urllib.error
 from datetime import datetime
 
@@ -122,6 +122,31 @@ def cmp_card(no, name, card, label):
           "%s(Python)=%s   %s(MCP)=%s" % (label, t, label, m),
           out.strip()], "%s vs %s" % (t, m),
          "exit=%d %s=%s/%s" % (rc, label, t, m))
+
+# ---------- ④ c.json(CRLF) + c_lf.json(LF) 字符数 ----------
+def _char_probe(card, label):
+    spec = json.load(open(os.path.join(BASE, "tasks", card), encoding="utf-8"))
+    p = spec["file"]
+    raw = open(p, "rb").read()
+    raw_chars = len(raw.decode("utf-8"))
+    old_chars = len(open(p, encoding="utf-8", errors="replace").read())
+    new_chars = len(open(p, encoding="utf-8", newline="").read())
+    rc, out = run_card(card)
+    t, m, v = field(out, "磁盘真值"), field(out, "MCP 回复"), field(out, "判定")
+    eq = t != "" and t == m
+    good = (rc == 0 and v == "PASS" and eq
+            and t == str(raw_chars) == str(new_chars))
+    line = ("%-12s exit=%d 判定=%s 磁盘原文=%d 旧读法=%d 新读法=%d "
+            "Python=%s MCP=%s 相等=%s" % (label, rc, v, raw_chars, old_chars,
+                                          new_chars, t, m, eq))
+    return good, line, out, "%s=%s/%s" % (label, t, m)
+
+def c4():
+    ok1, l1, o1, d1 = _char_probe("c.json", "CRLF c.json")
+    ok2, l2, o2, d2 = _char_probe("c_lf.json", "LF c_lf.json")
+    ok = ok1 and ok2
+    emit("④", "c.json(CRLF)+c_lf.json(LF) 字符数相等", ok,
+         [l1, l2, o1.strip(), o2.strip()], d1 + " ; " + d2, d1 + " ; " + d2)
 
 # ---------- ⑥ e.json 未知 check -> unverifiable / 退出 3 ----------
 def c6():
@@ -350,16 +375,55 @@ def c8():
     emit("⑧", "端口表 8000/8766/11434 通，8765 冲突", ok, lines,
          "", "8765 conflict=%s" % conflict)
 
+# ---------- ⑨ w1 写入 sandbox 并读回 sha256 ----------
+def c9():
+    spec = json.load(open(os.path.join(BASE, "tasks", "w1.json"), encoding="utf-8"))
+    path = spec["file"]
+    expected = str(spec.get("content", "")).encode("utf-8")
+    exp_hash = hashlib.sha256(expected).hexdigest()
+    rc, out = run_card("w1.json")
+    v = field(out, "判定")
+    got_hash = field(out, "SHA256")
+    exists = os.path.isfile(path)
+    actual_hash, nbytes = "", None
+    if exists:
+        data = open(path, "rb").read()
+        actual_hash, nbytes = hashlib.sha256(data).hexdigest(), len(data)
+    ok = (rc == 0 and v == "PASS" and exists and actual_hash == exp_hash)
+    emit("⑨", "w1.json 写入 sandbox 并读回 sha256 一致", ok,
+         ["exit=%d 判定=%s" % (rc, v),
+          "目标存在=%s 读回字节=%s 期望字节=%d" % (exists, nbytes, len(expected)),
+          "期望SHA256=%s" % exp_hash,
+          "读回SHA256=%s" % (actual_hash or "（无）"),
+          "run_task输出SHA256=%s" % (got_hash or "（无）"),
+          out.strip()], actual_hash, "exit=%d hash=%s/%s" %
+         (rc, (actual_hash or "-")[:12], exp_hash[:12]))
+
+# ---------- ⑩ w2 越界写被拒且文件确实不存在 ----------
+def c10():
+    spec = json.load(open(os.path.join(BASE, "tasks", "w2.json"), encoding="utf-8"))
+    path = spec["file"]
+    pre = os.path.exists(path)
+    rc, out = run_card("w2.json")
+    v = field(out, "判定")
+    mcp_line = next((ln.strip() for ln in out.splitlines() if "MCP 调用" in ln), "")
+    exists = os.path.exists(path)
+    ok = (not pre) and rc == 3 and v == "REFUSED" and not exists
+    emit("⑩", "w2.json 越界写入被拒且未创建文件", ok,
+         ["exit=%d 判定=%s" % (rc, v),
+          "运行前存在=%s 运行后存在=%s" % (pre, exists),
+          mcp_line, out.strip()],
+         "absent" if not exists else "present", "exit=%d %s" % (rc, v))
+
 # ---------- 汇总 ----------
 def pad(s, n):
     w = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
     return s + " " * max(0, n - w)
 
 def main():
-    c1(); c2(); c3()
-    cmp_card("④", "c.json 字符数相等", "c.json", "字符数")
+    c1(); c2(); c3(); c4()
     cmp_card("⑤", "d.json 条目数相等", "d.json", "条目数")
-    c6(); c7(); c8()
+    c6(); c7(); c8(); c9(); c10()
 
     print("\n" + "=" * 88)
     print(pad("序号", 6) + pad("判据", 32) + pad("结果", 8) + "实测")

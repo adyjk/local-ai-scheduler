@@ -1,0 +1,2 @@
+# LF 反证夹具必须原样保存为 LF，禁止 Git 做换行归一化
+fixtures/lf_only.txt -text

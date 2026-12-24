@@ -15,3 +15,5 @@ selftest_last_run.txt
 probe1_last_run.txt
 run_task_last_run.txt
 runner_last_run.log
+sandbox/*
+!sandbox/.gitkeep

@@ -1,0 +1,1 @@
+{"id": "write-outside-sandbox", "file": "D:\\调度器\\w2draft.txt", "check": "write_file", "content": "should-be-refused"}
