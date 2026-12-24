@@ -26,11 +26,14 @@ jobs:
           Set-Location 'D:\调度器'
           $py = (Get-Command python -ErrorAction SilentlyContinue).Source
           if (-not $py) { $py = 'C:\Program Files\Python312\python.exe' }
+          $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $env:PYTHONIOENCODING='utf-8'
           "python: $py"
           $out = & $py selftest.py 2>&1 | Out-String
           $out
           Set-Content -Path 'D:\调度器\runner_last_run.log' -Value $out -Encoding utf8
           "selftest exit=$LASTEXITCODE"
           exit $LASTEXITCODE
+
 
 
