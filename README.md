@@ -129,6 +129,17 @@ echo exit=$LASTEXITCODE
 - 读：`r1.json` 读 `C:\Windows\win.ini` → REFUSED/exit=3、`MCP 调用: 0`；`b.json` 指向白名单内不存在的文件，仍 exit=2、MCP 报 `ERROR: 找不到路径…`，未被误判为 REFUSED。
 - 读反证：临时把 `allow_read` 加上 `"C:\\Windows\\"` 后 `r1.json` → PASS/exit=0（磁盘真值=7，MCP=7）；恢复 `policy.json` 原字节后，`r1.json` 重新 REFUSED/exit=3、`MCP 调用: 0`。
 
+### 批量真活验收：181 张 md 行数卡（2026-12-25，TRAE 下一步）
+
+- 生成器：`gen_tasks.py`（新增，约 15 行）扫描 `D:\索引\data\outbox\*.md`（181 个），按文件名排序为每个文件生成 `inbox\t001.json` … `inbox\t181.json`，`check` 全部为 `line_count`；`inbox` 非空时拒绝覆盖。
+- 基线处理：原有的 17 张 `done` 与 1 张 `failed` 归档到 `_archive_before_batch_0740\`，让本轮计数只含这一批。
+- 五条验收（2026-12-25 07:39:47.803 投完卡 → 07:41:42.650 最后一张 t181 处理完）：
+  1. `inbox=0`、`done=181`、`failed=0`；
+  2. `ledger.csv` 从 261 行增至 442 行，新增 **181 行全部 PASS**，且每行 `truth == mcp`（0 条不一致）；
+  3. 随机抽 3 个用 PowerShell `Get-Content` 独立数行：`t086 T-20261207-43.md` 台账 164 / PS 164；`t103 T-20261208-10.md` 台账 171 / PS 171；`t121 T-29.md` 台账 25 / PS 25；
+  4. 零代码改动：`run_task.py` 与 `selftest.py` 跑前跑后 SHA256 仍为 `C32D5E26…`、`76AA79B3…`；
+  5. 总耗时 **114.85 秒**，单卡平均 **0.635 秒**（含 watcher 发现/轮询等待；首卡 07:39:49，末卡 07:41:42），失败数 0。
+
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 
 1. **#4 字符数不一致（CRLF）**：`run_task.py` 的 `py_char_count` 改用 `open(path, encoding="utf-8", newline="")`，与 PowerShell `Get-Content -Raw` 一样读磁盘原文，67 = 67；另加 `fixtures/lf_only.txt` + `tasks/c_lf.json` 做 LF 反证（30=30）。
