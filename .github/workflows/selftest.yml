@@ -1,0 +1,32 @@
+name: selftest
+
+# 只允许仓库拥有者手动触发，或受信任的 main 提交触发。
+# 公网仓库 + 自托管 runner 的安全前提：绝不使用 pull_request / pull_request_target。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  run:
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 15
+    steps:
+      - name: 身份（确认跑在本机而不是 GitHub 机房）
+        shell: powershell
+        run: |
+          "机器: $env:COMPUTERNAME"
+          "用户: $env:USERNAME"
+
+      # 注意：故意不用 actions/checkout。
+      # 本机 D:\调度器 才是唯一真值与台账所在；checkout 会生成第二份副本，导致台账对不上。
+      - name: 跑本机一命令全验
+        shell: powershell
+        run: |
+          Set-Location 'D:\调度器'
+          $py = (Get-Command python -ErrorAction SilentlyContinue).Source
+          if (-not $py) { $py = 'C:\Program Files\Python312\python.exe' }
+          "python: $py"
+          & $py selftest.py
+          "selftest exit=$LASTEXITCODE"
+          exit $LASTEXITCODE

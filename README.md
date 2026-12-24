@@ -21,8 +21,8 @@
 | `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑八条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
 | `tasks\a.json` ~ `e.json` | 五张任务卡：正例（行数）、缺失文件反例、字符数、目录条目数、未知 check。 |
-| `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`。 |
-| `watch.log` / `selftest_last_run.txt` | 自动执行日志 / 最近一次全验表。 |
+| `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`（仅本地生成，已加入 `.gitignore`）。 |
+| `watch.log` / `selftest_last_run.txt` | 自动执行日志 / 最近一次全验表（仅本地生成，已加入 `.gitignore`）。 |
 | `GOAL.md` | 大目标、分层、缺口与下一步判据（由 TRAE 宝给出）。 |
 | `projects.json` | 本机 AI 相关项目登记表（路径、端口、探活、权限级别 read/write/danger）。 |
 | `docs/shots/` | 每一步验收的分享图（step01 ~ step05）。 |
@@ -35,6 +35,29 @@
   - 响应是 SSE，需归一化 `\r\n` 并允许 `notifications/initialized` 的 202 空响应。
   - PowerShell 工具返回外层 `Status Code` 恒 0，唯一可信判定源是 `Response:` 字段。
 - 当前机器上 Windows-MCP 安装、启动脚本、日志的位置见 `projects.json` 与早期文档。
+
+## 远程触发（GitHub Actions 自托管 runner）
+
+外部 AI / 协作者可以从 GitHub 读取本仓库代码，并在本机执行 `selftest.py`、把日志留在 GitHub Actions 运行记录里。
+
+- 仓库：<https://github.com/adyjk/local-ai-scheduler>
+- 本机 runner 服务：`actions.runner.adyjk-local-ai-scheduler.DESKTOP-ROH11L8-local-ai`
+- runner 名称：`DESKTOP-ROH11L8-local-ai`；标签：`self-hosted, Windows, X64, local-ai`
+- 工作流：`.github/workflows/selftest.yml`
+  - 仅允许 `workflow_dispatch`（网页 Actions → selftest → Run workflow）和 `push` 到 `main` 触发；**不要加 `pull_request` / `pull_request_target`**（公网仓库 + 自托管 runner 的硬安全前提）。
+  - 故意不用 `actions/checkout`：直接 `Set-Location D:\调度器` 跑本机代码，避免 `_work` 里生成第二份副本导致台账/真值对不上。
+  - 日志第一行打印 `机器: $env:COMPUTERNAME`（应为 `DESKTOP-ROH11L8`），并打印 `python selftest.py` 的真实输出与退出码；当前预期为 **5 绿 3 红、exit=2**（红项是保留的真实缺口，不是环境不通）。
+
+API 触发（需要具备 repo 写权限的 GitHub token，放在环境变量里，不要写进仓库）：
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' } `
+  -Uri 'https://api.github.com/repos/adyjk/local-ai-scheduler/actions/workflows/selftest.yml/dispatches' `
+  -ContentType 'application/json' -Body '{"ref":"main"}'
+```
+
+安全提醒：公开仓库不要提交密钥、本机完整路径或未脱敏日志；运行日志 `ledger.csv` / `watch.log` / `*_last_run.txt` 已加入 `.gitignore` 并从 Git 跟踪中移除。runner 服务当前以 `NT AUTHORITY\SYSTEM` 运行，只为让本机 `D:\调度器` 与文件/端口检查可读可写；触发面已限制为仓库拥有者手动触发或 `main` 推送。后续要开放给更低信任执行方时，应改用低权本地用户 + 白名单入口（Tailscale + OpenSSH `ai_bridge.ps1`）。
 
 ## 快速开始
 
