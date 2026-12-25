@@ -38,10 +38,10 @@
 
 ## 6. Runner 汇总（runner_last_run.log）
 
-- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 20:46:26
+- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 20:48:08
 
 ## 7. Watcher 状态
 
-- watch.pid=24744，alive=True，inbox 待处理=1 个
-- 最近事件：`selftest_204613.json` exit=0
+- watch.pid=24744，alive=True，inbox 待处理=0 个
+- 最近事件：`selftest_204753.json` exit=0
 
