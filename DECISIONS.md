@@ -50,3 +50,4 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - `selftest.py` → 12 PASS / 0 FAIL / exit=0；⑫ 输出 `declared=3840x2160 wmi=[3840x2160]`。
 - 4a 反证：把 `start-server.cmd` 的 `WINDOWS_MCP_MAX_IMAGE_WIDTH/HEIGHT` 临时改回 1920/1080，按交互会话重启 MCP，重跑 `s1.json` → FAIL / exit=2，原因明确含 `IHDR 1920x1080 != declared 3840x2160`（同时 4b 报不在 WMI 集合）；之后恢复 3840/2160 并重启，重跑 s1 → PASS / exit=0。
 - 4K vs 1080 体积/耗时排查：查看两张实际截图，1080 是同一 4K 桌面经 LANCZOS 缩小后的略糊版本；画面约 33% 像素为纯黑终端区域，PNG 对大面积纯色压缩率极高，故反证时 4K 557,821 bytes 只比 1080 496,389 bytes 略大、耗时接近（MCP 0.270s vs 0.281s），不存在第二条缩放路径。早期 568 KB / 784 KB 是不同桌面快照，不能直接横比。
+- CI 验收（commit `823b735`）：Actions run #16（id 51691653416、job 159791279495）success；身份 `whoami: DESKTOP-ROH11L8\localai`；日志 ⑫ `PASS`、`declared=3840x2160 wmi=[3840x2160]`、`exit=0 3840x2160 557998B`、`卡耗时=1.175s`；汇总 12 PASS / 0 FAIL、`selftest exit=0`；`runner_last_run.log` 已还原为 run #16 日志。

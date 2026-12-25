@@ -104,7 +104,7 @@ echo exit=$LASTEXITCODE
 ## 当前状态（2026-12-25 08:00）
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
-- GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14 success）；`whoami: DESKTOP-ROH11L8\localai`。
+- GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`。
 - `run_task.py` SHA256：`20EF6184E34ECF16F6C8C554F4A29054CE00BBC036095A56A89C9B9EF7C18639`。
 - `selftest.py` SHA256：`93B1D149186D2EF0D7AC51DA3D7ABB6C3AD0B12934BEA2303766C338D0208B04`。
 - `python selftest.py` 结果：**12 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
@@ -152,7 +152,7 @@ echo exit=$LASTEXITCODE
 - 4a 反证：临时把 `start-server.cmd` 的宽高环境变量改回 1920/1080，重启 MCP，重跑 `s1.json` → `FAIL` / exit=2，原因明确为 `IHDR 1920x1080 != declared 3840x2160`（同时报不在 WMI 集合）；恢复 3840/2160 重启后重跑 → PASS / exit=0。
 - 4K 与 1080 的字节/耗时观察：查看两张实际截图，1080 是同一 4K 桌面经 LANCZOS 缩小后的略糊版本，画面约 33% 是纯黑终端区域，PNG 对大面积纯色压缩率极高，因此 4K 文件（反证时 557,821 bytes）只比 1080（496,389 bytes）略大、耗时接近，不存在第二条缩放路径；早期 568 KB 对 784 KB 的数值来自不同桌面画面，不能直接横比。
 - 另两条反证：`Set-Content -LiteralPath sandbox\shot1.png -Value ''` 覆盖为 2 bytes 后 `--verify-png` → `FAIL` / exit=2（字节数 2 <= 10KB；PNG 签名不符；缺少 IHDR）；越界写 `D:\调度器\shot_denied.png` → REFUSED / exit=3、`MCP 调用: 0`、文件未创建。
-- CI 记录：首次推送 `b62fabe` 的 run #15 因旧第 4 条 oracle 在 Session 0 返回空而红在 ⑫；已按上述 4a/4b 修正。run #16 结果待续（见文档底部/最新提交）。
+- CI 记录：首次推送 `b62fabe` 的 run #15（job 159787622660）因旧第 4 条 oracle 在 Session 0 返回空而红在 ⑫；按上述 4a/4b 修正后，推送 `823b735` 的 **run #16（id 51691653416、job 159791279495）success**，`whoami: DESKTOP-ROH11L8\localai`，日志 ⑫ 显示 `declared=3840x2160 wmi=[3840x2160]`、`exit=0 3840x2160 557998B`、`卡耗时=1.175s`，汇总 12 PASS / 0 FAIL、`selftest exit=0`；`runner_last_run.log` 已更新为 run #16。
 
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 
