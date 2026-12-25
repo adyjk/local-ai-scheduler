@@ -115,13 +115,24 @@ def c3():
 def cmp_card(no, name, card, label):
     rc, out = run_card(card)
     t, m, v = field(out, "磁盘真值"), field(out, "MCP 回复"), field(out, "判定")
+    spec = json.load(open(os.path.join(BASE, "tasks", card), encoding="utf-8"))
+    exp = spec.get("expect")
+    reason = ""
+    for ln in out.splitlines():
+        if ln.replace(" ", "").startswith("原因:"):
+            reason = ln.split(":", 1)[1].strip()
     eq = t != "" and t == m
-    ok = rc == 0 and v == "PASS" and eq
-    emit(no, name, ok,
-         ["exit=%d  判定=%s  相等=%s" % (rc, v, eq),
-          "%s(Python)=%s   %s(MCP)=%s" % (label, t, label, m),
-          out.strip()], "%s vs %s" % (t, m),
-         "exit=%d %s=%s/%s" % (rc, label, t, m))
+    exp_ok = (exp is None) or (str(exp) == t)
+    ok = rc == 0 and v == "PASS" and eq and exp_ok
+    lines = ["exit=%d  判定=%s  双测一致=%s  期望=%s" % (rc, v, eq, exp if exp is not None else "（未设）"),
+             "%s(Python)=%s   %s(MCP)=%s" % (label, t, label, m),
+             out.strip()]
+    detail = "exit=%d %s=%s/%s" % (rc, label, t, m)
+    if exp is not None:
+        detail += " 期望=%s" % exp
+    if reason:
+        detail += " 原因=" + reason
+    emit(no, name, ok, lines, "%s vs %s" % (t, m), detail)
 
 # ---------- ④ c.json(CRLF) + c_lf.json(LF) 字符数 ----------
 def _char_probe(card, label):

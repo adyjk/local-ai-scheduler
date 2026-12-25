@@ -591,11 +591,22 @@ def main():
 
     resp = resp_of(call(tool, {"command": ps_fn(path)}))
 
+    expected_raw = spec.get("expect")
+    expected = None
+    if expected_raw not in (None, ""):
+        try:
+            expected = int(expected_raw)
+        except Exception:
+            expected = str(expected_raw)
+
+    got = None
     if is_ok_path(path):
         truth = py_fn(path)                      # 本地独立复算，不采信 MCP
         try:
             got = int(resp.split()[0])
             ok = got == truth
+            if ok and expected is not None:
+                ok = got == expected
         except Exception:
             ok = False
     else:
@@ -605,9 +616,15 @@ def main():
     print("任务    :", tid)
     print("文件    :", path)
     print("校验    :", check)
+    if expected is not None:
+        print("期望值  :", expected)
     print("磁盘真值:", truth if truth is not None else "（路径不存在）")
     print("MCP 回复:", resp[:100])
     print("判定    :", "PASS" if ok else "FAIL")
+    if not ok and expected is not None and truth is not None and str(truth) != str(expected):
+        print("原因    : 期望 vs 实际: 期望 %s，磁盘真值 %s，MCP %s" % (expected, truth, resp[:100]))
+    elif not ok and truth is not None and got != truth:
+        print("原因    : MCP 与磁盘真值不一致: 磁盘真值 %s，MCP %s" % (truth, resp[:100]))
 
     record(tid, path, "" if truth is None else truth, resp, "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 2)

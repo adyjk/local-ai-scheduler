@@ -102,15 +102,16 @@ echo exit=$LASTEXITCODE
 - 白名单内写入：经 MCP PowerShell 以原始字节写入，再本地读回计算 SHA-256 与期望内容比对，PASS 退出 0。
 - LF 反证夹具：`fixtures/lf_only.txt`（`.gitattributes` 标记 `fixtures/** -text` 防止换行转换）配 `tasks/c_lf.json`；selftest ④ 同时跑 `c.json`（CRLF：旧读法 64 / 新读法 67，实际夹具为仓库外 `D:\索引\data\outbox\FIRST-JOB.md`）与 `c_lf.json`（LF：30/30）。`.gitattributes` 已加 `* text=auto eol=lf`，仓库文本统一 LF；`fixtures/` 保持原始字节。
 
-## 当前状态（2026-12-25 10:15）
+## 当前状态（2026-12-25 12:56）
 
-- `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
+- `watch.py` 后台常驻（`watch.pid` 记录 PID，本轮重启后 PID=11912），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`；最新 EOL 归一化提交 `8be2ead` CI #24 success。
-- `run_task.py` SHA256：`03C0CA50F758CB28AD7285BBB9E73441786F9CBC4EA2E723D3545B3AB88DB6B0`（内容未变，EOL 归一化为 LF 后哈希更新）。
+- 8000 绑定实测：`127.0.0.1:8000`（python windows-mcp `--host 127.0.0.1 --port 8000`，非 `0.0.0.0`）；仍未鉴权，token/ACL 收口待做。
+- `run_task.py` SHA256：`8D186358FA839660470C8C7E2B7AF416DCD5010F0ED21A67BEA64B18A56F5A28`（新增 `expect` 强校验）。
 - `agent\cdp_agent.py` SHA256：`9AAA9578299ED9E6DF9E41510C415208DBA8AC39D5208F231BBC958F68F6CDB5`。
 - `policy.json` SHA256：`A844641AAF80856A9ED4BCBD1E45F26662B010012A6AA0396328F112D252F5A2`。
 - `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
-- `selftest.py` SHA256：`93B1D149186D2EF0D7AC51DA3D7ABB6C3AD0B12934BEA2303766C338D0208B04`。
+- `selftest.py` SHA256：`EB724A42E237502445658D32F88DF8AA794EA5B59904CFDFA5A475238AC9BEB4`（⑤ 改读 `expect` 并显示“双测一致”）。
 - `python selftest.py` 结果：**12 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |
@@ -119,7 +120,7 @@ echo exit=$LASTEXITCODE
 | 2 | a.json → PASS, exit=0 | 绿 | `exit=0; 判定=PASS; 磁盘真值=3; MCP=3` |
 | 3 | b.json → FAIL, exit=2, MCP 含 ERROR | 绿 | `exit=2; 判定=FAIL; MCP=ERROR: 找不到路径…`（白名单内缺文件，过护栏后由 MCP 报错） |
 | 4 | c.json(CRLF)+c_lf.json(LF) → 字符数两边相等 | 绿 | `CRLF: 磁盘原文=67 旧读法=64 新读法=67/MCP=67; LF: 30/30/30/MCP=30` |
-| 5 | d.json → PASS, 条目数两边相等 | 绿 | `exit=0; 磁盘真值=9; MCP=9; 判定=PASS` |
+| 5 | d.json → PASS, 条目数等于期望（2） | 绿 | `exit=0; 双测一致=True; 磁盘真值=2; MCP=2; 期望=2; 判定=PASS` |
 | 6 | e.json → exit=3, unverifiable | 绿 | `exit=3; 判定=UNVERIFIABLE; check=hash_check` |
 | 7 | inbox 卡 5s 内进 done + 日志有判定 | 绿 | `移入 done 用时≈2.4s; watch.log 判定行数=6` |
 | 8 | 端口表：8000/8766/11434 通，8765 冲突且占用者已登记 | 绿 | `8000=通; 8766=通; 11434=GET /api/tags 200; 8765=video-finder (pid=16876)` |
@@ -229,6 +230,15 @@ echo exit=$LASTEXITCODE
   - `python run_task.py tasks\p6.json` → **PASS / exit=0**，7.40s；step1 `pick=1` 搜索，step2 9 个混合候选 `pick=7 label=分页:下一页 role=pager`；第一页首条 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...`（7 条）→ 第二页首条 `LM Studio - 本地大模型工具｜官网入口与下载`（9 条）；落盘 `sandbox\bing_p2.json`（1020B，`count=9 == len(titles) >= 5`，每条 `strip()` 非空，顺序与 `done\web-bing-p2-extract.result.json` 的 `titles` 一致；前三：① `LM Studio - 本地大模型工具｜官网入口与下载`、② `WorkBuddy对接本地模型实现网页邮箱操作 - 腾讯云`、③ `本地模型部署 - 菜鸟教程`）；台账 mcp：`pick=7 label=分页:下一页; pagination matched: pick=7 label='分页:下一页'; count=9; ... out=D:\调度器\sandbox\bing_p2.json`。
   - 回归：`p1` PASS/0、`p2` PASS/0、`p2_wrong` FAIL/2、`p2_no_go` FAIL/2、`p3` PASS/0、`p3_wrong` FAIL/2（页面标题不符）、`p4_leak` REFUSED/3、`p5` PASS/0、`p5_no_pager` FAIL/2；`selftest.py` 12 PASS / 0 FAIL / exit=0。PaperSpace 一行未改。
 
+### 第五轮：d.json 判据修真（`expect`，2026-12-25）
+
+- `tasks\d.json` 本就指向 `D:\调度器\fixtures`（自 `c190e86`），本次补上 `"expect": 2`。
+- `run_task.py`：本地 check 分支读取并强校验 `expect`，不匹配 exit=2，输出 `原因    : 期望 vs 实际: ...`。
+- `selftest.py`：⑤ 读取 `expect`，把原“相等=True”改为“双测一致=True”，并把失败原因写入汇总实测列。
+- 正向：`python selftest.py` → 12 PASS / 0 FAIL / exit=0，⑤ `双测一致=True 期望=2`，`条目数(Python)=2 条目数(MCP)=2`。
+- 负向：新建 `fixtures\_probe_tmp.txt` → exit=2，11 PASS / 1 FAIL，⑤ `FAIL`、`条目数=3/3`、`期望=2`，`原因: 期望 vs 实际: 期望 2，磁盘真值 3，MCP 3`；删除后恢复 12 PASS / exit=0。
+- 本地启动 watcher（`pythonw.exe watch.py`）后重启验证通过，`watch.pid=11912`。
+
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 
 1. **#4 字符数不一致（CRLF）**：`run_task.py` 的 `py_char_count` 改用 `open(path, encoding="utf-8", newline="")`，与 PowerShell `Get-Content -Raw` 一样读磁盘原文，67 = 67；另加 `fixtures/lf_only.txt` + `tasks/c_lf.json` 做 LF 反证（30=30）。
@@ -240,7 +250,7 @@ echo exit=$LASTEXITCODE
 - 8765：`video-finder` 实际占用；`D:\电脑操控\mc_eyes.py`、`D:\点状图` viewer 默认也用 8765。
 - 8766：`D:\点状图\run_spacetime.py` 默认与 `D:\索引` 的 HTTP 8766 冲突。
 - `D:\tools\ai_scheduler.py --web` 与本项目都叫调度器，端口 8081，仅靠 id 区分。
-- Windows-MCP 8000 无鉴权且暴露 PowerShell / Registry / FileSystem，权限级别标为 `danger`。
+- Windows-MCP 8000 无鉴权且暴露 PowerShell / Registry / FileSystem，权限级别标为 `danger`；当前监听仅回环 `127.0.0.1:8000`，仍待加 token/ACL 收口。
 
 ## 给 AI 审查/改进者的提示
 

@@ -157,3 +157,20 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - `python run_task.py tasks\p6_badout.json` → **REFUSED / exit=3**，0.18s，原因 `REFUSED: out path D:\调度器\bing_p2.json outside allow_write ['D:\\调度器\\sandbox\\']`；`D:\调度器\bing_p2.json` 运行前后均不存在。
 - `python run_task.py tasks\p6_no_pager.json` → **FAIL / exit=2**，7.03s，6 个结果/侧栏候选，模型 `pick=0 why='候选动作中没有分页项'`；原因 `无可用候选: ...`；`sandbox\bing_p2_no_pager.json` 未生成。
 - 回归：`p1` PASS/0、`p2` PASS/0、`p2_wrong` FAIL/2、`p2_no_go` FAIL/2、`p3` PASS/0、`p3_wrong` FAIL/2（页面标题不符）、`p4_leak` REFUSED/3、`p5` PASS/0、`p5_no_pager` FAIL/2；`selftest.py` 12 PASS / 0 FAIL / exit=0。PaperSpace 一行未改。
+
+## 2026-12-25 第五轮：d.json 判据修真（expect）+ 8000 绑定基线
+
+**TRAE 指出的问题**：`tasks\d.json` 的 `dir_count` 原先只比“本地 Python 数 vs MCP 数”，两边会一起变，缺一个固定账面值，等于永远满分的假判据。
+
+**实际勘察**：`tasks\d.json` 自 `c190e86` 起已指向 `D:\调度器\fixtures`；真正缺的是 `expect` 与消费它的校验。`run_task.py` 本地 check 分支和 `selftest.py` ⑤ 都不读 `expect`。
+
+**改动**：
+- `tasks\d.json` 增加 `"expect": 2`（`cmd /c dir /b D:\调度器\fixtures | find /c /v ""` 实测输出 2）。
+- `run_task.py` 本地 check 分支读取并强校验 `expect`：不匹配时 exit=2，并输出 `原因    : 期望 vs 实际: 期望 2，磁盘真值 3，MCP 3`。
+- `selftest.py` ⑤ 读取 `expect`，将 FAIL 行的 `相等=True` 改名为 `双测一致=True`，失败原因写入汇总“实测”列。
+
+**验收（2026-12-25 12:50 左右）**：
+- 正向：`python selftest.py` → 12 PASS / 0 FAIL / exit=0；⑤ `双测一致=True 期望=2`，`条目数(Python)=2 条目数(MCP)=2`。
+- 负向：新建 `fixtures\_probe_tmp.txt` → exit=2、11 PASS / 1 FAIL；⑤ FAIL、`条目数=3/3`、`期望=2`，原因 `期望 vs 实际: 期望 2，磁盘真值 3，MCP 3`；删除后恢复 12 PASS / exit=0。
+- 8000 基线：`Get-NetTCPConnection -LocalPort 8000 -State Listen` → `LocalAddress=127.0.0.1`、`OwningProcess=20068`；命令行 `python.exe -m windows_mcp serve --transport streamable-http --host 127.0.0.1 --port 8000`；结论：只绑回环，非局域网可达，鉴权仍待加。
+- watcher 曾于 10:24 后不在进程表，重启 `pythonw.exe watch.py`（`watch.pid=11912`）后 ⑦ 恢复 PASS。
