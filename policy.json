@@ -1,4 +1,6 @@
 {
   "allow_write": ["D:\\调度器\\sandbox\\"],
-  "allow_read": ["D:\\索引\\", "D:\\调度器\\"]
+  "allow_read": ["D:\\索引\\", "D:\\调度器\\"],
+  "allow_domains": ["cn.bing.com"],
+  "allow_actions": ["nav", "type", "click", "read", "wait"]
 }

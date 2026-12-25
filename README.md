@@ -21,7 +21,7 @@
 | `agent\cdp_agent.py` | 本地网页执行层：Playwright（连接 9223 端口的专用 Edge，profile=`D:\调度器\edge_profile`）+ Ollama `qwen2.5:14b-instruct`；子命令 `--doctor / --read / --pick / --act`；模型只回候选编号 `{"pick":N,"why":"..."}`，执行动作由程序按白名单 `nav/type/click/wait/read` 构造；详情写 `done\<id>.result.json`，截图写 `sandbox\web\`。 |
 | `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑 12 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
-| `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡。 |
+| `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2/p3` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡、真实站点（必应）网页动作卡与关键词反例。 |
 | `gen_tasks.py` | 批量真活生成器：扫 `D:\索引\data\outbox\*.md`，为每个文件生成一张 `line_count` 卡到 `inbox\tNNN.json`；`inbox` 非空时拒绝覆盖。 |
 | `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`（仅本地生成，已加入 `.gitignore`）；数据行 = 总行数 − 1（表头）。 |
 | `watch.log` / `selftest_last_run.txt` | 自动执行日志 / 最近一次全验表（仅本地生成，已加入 `.gitignore`）。 |
@@ -106,8 +106,9 @@ echo exit=$LASTEXITCODE
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`。
-- `run_task.py` SHA256：`D054B98D8788E325DC19CCFECEA2F33EB5684F944CEC6B9AFC16B3AE0C7A5DE1`。
-- `agent\cdp_agent.py` SHA256：`385CBC2844A3438FE3E37B48E27F6B131FD1699B19567972A03BD48281AF5B04`。
+- `run_task.py` SHA256：`D3A7A2907FB6D7DD7EB4EB2196A7F883EAE0FC4191D79B956AFFC548E4353AA3`。
+- `agent\cdp_agent.py` SHA256：`6ED7FD38E6B7A3E73B34D17D681CAAF5994488B9C37C4D6C8E094D08812E6D03`。
+- `policy.json` SHA256：`A844641AAF80856A9ED4BCBD1E45F26662B010012A6AA0396328F112D252F5A2`。
 - `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
 - `selftest.py` SHA256：`93B1D149186D2EF0D7AC51DA3D7ABB6C3AD0B12934BEA2303766C338D0208B04`。
 - `python selftest.py` 结果：**12 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
@@ -173,8 +174,23 @@ echo exit=$LASTEXITCODE
   - `python run_task.py tasks\p2.json` → PASS / exit=0，两步 type → click，`#out` 读回 `hello-ui-1`（约 3.6s，截图 `sandbox\web\web-act-1_before/after.png`）；
   - 反证 1 `tasks\p2_wrong.json` → FAIL / exit=2，`oracle mismatch: got 'hello-ui-1', expected 'hello-ui-2'`；
   - 反证 2 `tasks\p2_no_go.json` → FAIL / exit=2，类型输入后模型对空候选返回 `pick=0`（`没有可用的动作`）；
-  - 三态 UNVERIFIABLE 反证：`PS_MODEL=model-that-doesnot-exist:latest python run_task.py tasks\p2.json` → UNVERIFIABLE / exit=3；
+  - 三态 UNVERIFIABLE 反证：`PS_MODEL=model-that-doesnotexist:latest python run_task.py tasks\p2.json` → UNVERIFIABLE / exit=3；
   - `python selftest.py` → **12 PASS / 0 FAIL / exit=0**（`fixtures` 新增 `probe.html` 后 d.json 动态计数 2/2）。
+
+### 真实站点第一刀：必应搜索 + 域名/动作白名单（2026-12-25）
+
+- `policy.json` 新增 `allow_domains: ["cn.bing.com"]`、`allow_actions: ["nav","type","click","read","wait"]`。
+- `agent\cdp_agent.py`：`precheck_spec()` 在 `ensure_edge()` 和任何 `page.goto` 之前加载 policy 并校验 URL；policy 缺失/为空/域名越界一律 fail closed，直接输出 `status: REFUSED`、exit=3，不连浏览器、不发网络请求；执行动作前再按 `allow_actions` 过滤/复核。URL 任务支持 `input_sel / input / press_enter / result_sel / min_results / timeout_s / match_terms / oracle: titles`；`type` 动作支持在填完后按回车，并用 `wait_for_results()` 轮询 h2 数量直到 ≥ `min_results` 或 8s 超时（非固定 sleep）；读结果时把 `page_loaded`、`page_title`、`titles`、`matched_titles`、`events` 写入 `done\<id>.result.json`，并在动作后再次校验当前 URL 仍在白名单内。
+- `tasks\p3.json`：`url=https://cn.bing.com/`，输入 `本地模型操作网页`，回车，读 `#b_results > li.b_algo h2`，要求 ≥3 条且某条标题同时含 `match_terms: ["本地","模型"]`。
+- `tasks\p3_wrong.json`：同一流程，输入改成 `zzzqqq无此结果词`，必须 FAIL 且原因是 `0 条含关键词`（page_loaded=True、title=`zzzqqq无此结果词 - 搜索`、10 条标题），与“页面没打开/UNVERIFIABLE”能区分。
+- `run_task.py` 本轮为接真实站点做了最小必要改动：URL 任务不再套本地 `allow_read`（改由 agent 的 `allow_domains` 把门）；`web_act` 支持可选 `oracle: "titles"`（p1/p2 仍走原 `got == expect`）；agent 返回 `status: REFUSED` 时台账记 `REFUSED` / exit=3；`record()` 的 mcp 摘要上限 60→300 字符，避免多条结果标题被截到不足 3 条。`selftest.py` 未改。
+- 实测（2026-12-25 09:12）：
+  - `python run_task.py tasks\p3.json` → **PASS / exit=0**，约 6.0s（首次模型加载 10.8s 时总耗时 19.6s），两步 `type #sb_form_q（含 Enter）→ read h2`，`wait_for_results` 0.30–0.55s 达到 10 条 h2；`done\web-act-bing-1.result.json` 记录 `page_loaded=True`、`page_title='本地模型操作网页 - 搜索'`、8 条结果标题；台账 mcp 字段保留前若干条标题。
+  - `python run_task.py tasks\p3_wrong.json` → **FAIL / exit=2**，原因 `0 条含关键词: terms=['本地', '模型'] page loaded title='zzzqqq无此结果词 - 搜索' titles=10`；不是“页面没打开”。
+  - 域名反证：临时任务 `url=https://example.com/` 直接调 `agent\cdp_agent.py --act` → **REFUSED / exit=3**，stderr 仅 `[refused] REFUSED: domain example.com not in allow_domains ['cn.bing.com']`，耗时 0.19s；经 `run_task.py` 也是 REFUSED / exit=3。
+  - 回归：`p1.json` PASS/0、`p2.json` PASS/0、`p2_wrong.json` FAIL/2、`p2_no_go.json` FAIL/2；`python selftest.py` → **12 PASS / 0 FAIL / exit=0**。
+- 注：必应对无空格的 `本地模型操作网页` 返回 8 条 `li.b_algo h2`，其中没有连续子串 `本地模型`（第一条为 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...`，同时含 `本地` 与 `模型`）；因此 p3 用 `match_terms: ["本地","模型"]` 做同标题全词匹配，p3 反证仍为 0 条命中。若要严格连续子串，可把输入改成带空格的 `本地模型 操作网页`（实测首条即含连续 `本地模型`）。
+- 旧 `ui_type` 未提交改动与 `tasks\ui1.json` 已用 `git stash push -u` 存到 `stash@{0}`，工作树不再混杂两份 `run_task.py`。
 
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 

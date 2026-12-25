@@ -72,3 +72,22 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - 反证 `tasks\p2_no_go.json`：输入后候选为空，模型返回 `pick=0`（`没有可用的动作`）→ FAIL exit=2；
 - UNVERIFIABLE 反证：`PS_MODEL=model-that-doesnot-exist:latest python run_task.py tasks\p2.json` → UNVERIFIABLE exit=3；
 - `python selftest.py` → 12 PASS / 0 FAIL / exit=0（`d.json` 仍动态比对 fixtures，新增 `probe.html` 后为 2/2）。
+
+## 2026-12-25 真实站点第一刀：域名/动作白名单 + 必应搜索读回
+
+**TRAE 复核意见**：c190e86 证据链齐；旧 ui_type 工作树脏必须先 commit 或 stash（避免本地与 CI 两份 run_task.py）；下一步做真实站点第一刀（不做 onclick 反证、不做 PaperSpace 消费），但先加域名白名单。
+
+**决定**：
+- 把 `ui_type` 未提交改动与 `tasks\ui1.json` 一起 `git stash push -u` 存到 `stash@{0}`，工作树恢复 clean（避免后续改共享函数时分叉）。
+- `policy.json` 新增 `allow_domains: ["cn.bing.com"]` 与 `allow_actions: ["nav","type","click","read","wait"]`。
+- `agent\cdp_agent.py` 新增 `PolicyRefused`、`load_web_policy()`、`check_url_allowed()`、`precheck_spec()`：在 `ensure_edge()` 与任何 `page.goto` 之前 fail-closed 校验；被拒时只输出 `status: REFUSED`、exit=3，不连接浏览器、不发网络请求。`build_candidates()` 和 `execute_action()` 再按 `allow_actions` 过滤/复核动作。
+- URL 模式：`goto_page()` 支持 `url`，返回 `{page_loaded,http_status,title,final_url}`（2xx 且 title 非空才算加载成功）；`type` 动作支持 `submit: Enter` 并调用 `wait_for_results()` 轮询 `result_sel` 数量直到 ≥ `min_results` 或 `timeout_s`（8s）；`read` 动作在 URL 模式下返回标题列表；动作后再校验当前 URL 仍属 `allow_domains`。
+- `tasks\p3.json`：`url=https://cn.bing.com/`，`oracle="titles"`，`input_sel="#sb_form_q"`，`input="本地模型操作网页"`，`press_enter=true`，`result_sel="#b_results > li.b_algo h2"`，`min_results=3`，`match_terms=["本地","模型"]`；`tasks\p3_wrong.json` 输入换 `zzzqqq无此结果词`。
+- `run_task.py` 最小必要改动（因原 web_act 仅支持本地 `file` + `got==expect`，无法满足真实站点标题取证）：`main()`/`run_web_check()` 的 path 支持 `file or url`；URL 任务跳过本地 `allow_read`（由 agent `allow_domains` 把门）；新增可选 `oracle: "titles"` 分支（p1/p2 原路径不变）；agent 返回 `REFUSED` 时台账记 REFUSED/exit=3；`record()` mcp 摘要上限 60→300 字符以容纳 ≥3 条标题。`selftest.py` 未动。
+
+**验收（2026-12-25 09:12 左右）**：
+- `python run_task.py tasks\p3.json` → PASS / exit=0（热启动 6.03s；首次模型加载 10.79s 总 19.59s）；两步 `type #sb_form_q（Enter）→ read h2`；`wait_for_results` 0.30–0.55s 等到 10 条 h2，`li.b_algo h2` 8 条；`page_loaded=True`，最终 `page_title='本地模型操作网页 - 搜索'`。
+- `python run_task.py tasks\p3_wrong.json` → FAIL / exit=2，原因 `0 条含关键词: terms=['本地', '模型'] page loaded title='zzzqqq无此结果词 - 搜索' titles=10`，可与未加载区分。
+- 域名反证：临时 spec `url=https://example.com/` 直接跑 agent → `status REFUSED` / exit=3，stderr `[refused] REFUSED: domain example.com not in allow_domains ['cn.bing.com']`，0.19s（precheck 在 ensure_edge 前）；经 run_task 同样 REFUSED / exit=3。
+- 回归：p1 PASS/0、p2 PASS/0、p2_wrong FAIL/2、p2_no_go FAIL/2；`selftest.py` 12 PASS / 0 FAIL / exit=0。
+- 观察：必应对无空格 `本地模型操作网页` 返回的 8 个标题无连续 `本地模型`（首条 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...` 同含 `本地` 与 `模型`）；因此用 `match_terms` 同标题全词匹配；若需严格连续子串可把输入换成带空格 `本地模型 操作网页`（实测首条 `WorkBuddy对接本地模型实现网页邮箱操作 - 腾讯云` 命中）。

@@ -87,7 +87,7 @@ def record(tid, path, truth, mcp, verdict):
         if new:
             w.writerow(["ts", "task", "file", "truth", "mcp", "verdict"])
         w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), tid, path,
-                    truth, mcp[:60].replace("\n", " "), verdict])
+                    truth, mcp[:300].replace("\n", " "), verdict])
 
 POLICY = os.path.join(BASE, "policy.json")
 
@@ -415,30 +415,32 @@ def run_screenshot(tid, path):
 def run_web_check(tid, spec, flag, spec_path):
     """网页感知/动作卡：同步起 agent\\cdp_agent.py 子进程，只解析 stdout 最后一行 JSON。
     flag = read / act；agent 负责 CDP+Ollama，run_task 只判三态、记台账。"""
-    path = spec["file"]
+    path = spec.get("file") or spec.get("url", "")
     expect = spec.get("expect", "")
     mode = "web_" + flag
+    is_url = bool(spec.get("url"))
 
-    # 读护栏：页面路径必须在 allow_read 白名单里
-    try:
-        roots = load_policy().get("allow_read", [])
-    except Exception as e:
-        print("任务    :", tid)
-        print("文件    :", path)
-        print("校验    :", mode)
-        print("判定    : FAIL")
-        print("原因    : 读取 policy.json 失败，拒绝执行：%s" % e)
-        record(tid, path, "", "policy error: %s" % e, "FAIL")
-        sys.exit(2)
-    if not within_roots(path, roots):
-        print("任务    :", tid)
-        print("文件    :", path)
-        print("校验    :", mode)
-        print("白名单  :", roots)
-        print("MCP 调用: 0（路径越界，门内不接触执行层）")
-        print("判定    : REFUSED")
-        record(tid, path, "", "REFUSED: web path outside allow_read", "REFUSED")
-        sys.exit(3)
+    # 读护栏：本地页面路径必须在 allow_read 白名单里；URL 任务交给 agent 按 allow_domains 校验
+    if not is_url:
+        try:
+            roots = load_policy().get("allow_read", [])
+        except Exception as e:
+            print("任务    :", tid)
+            print("文件    :", path)
+            print("校验    :", mode)
+            print("判定    : FAIL")
+            print("原因    : 读取 policy.json 失败，拒绝执行：%s" % e)
+            record(tid, path, "", "policy error: %s" % e, "FAIL")
+            sys.exit(2)
+        if not within_roots(path, roots):
+            print("任务    :", tid)
+            print("文件    :", path)
+            print("校验    :", mode)
+            print("白名单  :", roots)
+            print("MCP 调用: 0（路径越界，门内不接触执行层）")
+            print("判定    : REFUSED")
+            record(tid, path, "", "REFUSED: web path outside allow_read", "REFUSED")
+            sys.exit(3)
 
     agent_py = os.path.join(BASE, "agent", "cdp_agent.py")
     result_path = os.path.join(BASE, "done", tid + ".result.json")
@@ -482,6 +484,12 @@ def run_web_check(tid, spec, flag, spec_path):
         print("判定    : UNVERIFIABLE")
         record(tid, path, expect, "bad agent stdout: %s" % (r.stdout or "")[-120:], "UNVERIFIABLE")
         sys.exit(3)
+    if data.get("status") == "REFUSED":
+        print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
+        print("原因    :", data.get("error") or data.get("reason") or data)
+        print("判定    : REFUSED")
+        record(tid, path, expect, data.get("error") or "REFUSED", "REFUSED")
+        sys.exit(3)
     if r.returncode == 3 or data.get("status") == "UNVERIFIABLE":
         print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
         print("原因    :", data.get("error") or data.get("reason") or data)
@@ -489,10 +497,17 @@ def run_web_check(tid, spec, flag, spec_path):
         record(tid, path, expect, "agent UNVERIFIABLE: %s" % (data.get("error") or data), "UNVERIFIABLE")
         sys.exit(3)
 
+    oracle = spec.get("oracle", "exact")
     got = data.get("hint") if flag == "read" else data.get("got")
     got = "" if got is None else str(got)
-    ok = (got == expect) and r.returncode == 0
+    if oracle == "titles":
+        ok = (data.get("status") == "PASS") and r.returncode == 0
+    else:
+        ok = (got == expect) and r.returncode == 0
     print("agent读回:", repr(got))
+    if oracle == "titles":
+        print("agent返回:", data.get("status"), "page_loaded=", data.get("page_loaded"),
+              "title=", repr(data.get("page_title", "")))
     print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
     print("详情    :", data.get("result") or result_path)
     print("判定    :", "PASS" if ok else "FAIL")
@@ -503,7 +518,7 @@ def run_web_check(tid, spec, flag, spec_path):
 
 def main():
     spec = json.load(open(sys.argv[1], encoding="utf-8"))
-    tid, path = spec["id"], spec["file"]
+    tid, path = spec["id"], spec.get("file") or spec.get("url", "")
     check = spec.get("check", "line_count")
 
     if check == "write_file":
