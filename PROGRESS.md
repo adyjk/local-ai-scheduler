@@ -7,20 +7,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- 代码 HEAD（排除自动进度提交）：`847ce052f873` feat(progress): add auto progress snapshot sync with guarded commit/push
-- origin/main 最新非进度提交：`847ce052f873`
+- 代码 HEAD（排除自动进度提交）：`99993dd71316` fix(progress): exclude progress commits from snapshot to prevent self-trigger loop
+- origin/main 最新非进度提交：`99993dd71316`
 - 代码提交领先/落后：ahead 0 / behind 0
-- 未提交改动（不含 PROGRESS.md）：1 个
-  - ` M progress_sync.py`
+- 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
+- `99993dd` fix(progress): exclude progress commits from snapshot to prevent self-trigger loop
 - `847ce05` feat(progress): add auto progress snapshot sync with guarded commit/push
 - `37673f3` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
 - `742e7be` fix(p0-1b): classify empty result slots as unverifiable and verify refusals
 - `c0f7b2d` feat(p0-1): move web verdict from cdp_agent to run_task
-- `44bca66` feat: task card schema v1, fixed failure codes and baseline metrics
 
 ## 3. 自检（selftest_last_run.txt）
 
