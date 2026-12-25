@@ -20,3 +20,5 @@ sandbox/*
 !sandbox/.gitkeep
 agent/__pycache__/
 edge_profile/
+progress_sync.log
+PROGRESS.md.tmp

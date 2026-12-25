@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore:
+      - 'PROGRESS.md'
 
 jobs:
   run:
+    # 双重保险：仅 PROGRESS.md 变动的 push 由 paths-ignore 拦掉；
+    # 自动进度提交带 [skip ci]，这里再拦一次，避免自托管 runner 抢桌面/抢 inbox。
+    if: github.event_name == 'workflow_dispatch' || (github.event.head_commit != null && !contains(github.event.head_commit.message, '[skip ci]'))
     runs-on: [self-hosted, windows]
     timeout-minutes: 15
     steps:

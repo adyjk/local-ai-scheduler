@@ -12,6 +12,8 @@
 
 核心原则：**换一件同类的活，不改代码**。执行方不能给自己发合格证，验收挂在调度之下；所有判定都要写进 `ledger.csv` 台账，口头 PASS 不算。
 
+- 机器生成的实时进度快照：[`PROGRESS.md`](PROGRESS.md)（由 `progress_sync.py` 自动生成，勿手改；本 README 的人工结论仍以手写内容为准）。
+
 ## 目录
 
 | 文件 | 作用 |
@@ -22,6 +24,7 @@
 | `web_verdict.py` | P0-1 独立网页判定器：只消费任务卡 + agent 事实，复算 `exact/structure/pagination`；识别旧协议/伪造负载里的自报 `status`，事实不符却自报 PASS 时返回 `false_green=true`。 |
 | `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑 15 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
+| `progress_sync.py` / `PROGRESS.md` | 自动进度同步：`--check` 只比较（变化退 1）、`--write` 原子写 `PROGRESS.md`、`--commit-push` 仅提交 `PROGRESS.md`（带 `[skip ci]`）并可选 push；只写机器事实，不改 README 手写段落；非进度文件脏或存在非进度待推送提交时只生成本地报告并标记 STALE，不提交不推送。 |
 | `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2/p2_wrong/p2_no_go/p3/p3_wrong/p4_leak/p5/p5_no_pager/p6/p6_badout/p6_no_pager` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡（正反例）、真实站点（必应）结构判据正反例、点击外链越界拦截卡、真实 DOM 翻页正反例、翻页并落盘第二页标题的多步卡及两条反证。 |
 | `gen_tasks.py` | 批量真活生成器：扫 `D:\索引\data\outbox\*.md`，为每个文件生成一张 `line_count` 卡到 `inbox\tNNN.json`；`inbox` 非空时拒绝覆盖。 |
 | `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`（仅本地生成，已加入 `.gitignore`）；数据行 = 总行数 − 1（表头）。 |
