@@ -92,3 +92,16 @@
 - 修复：新增 `_window_identity_text(hwnd)` 采集 **标题 + 窗口类名 + 进程 exe 名**；`_activate_window` 与 `_foreground_matches` 改为按身份串匹配，并补齐 ctypes 64 位 `HWND/HANDLE` 的 argtypes/restype。
 - 实测：Edge 任意标题窗口 `_activate_window(['浏览器','msedge'])` 返回 True，前台匹配 True；记事本关键词对 Edge 返回 False（防误输入）；`activate_window` 后前台确为 Edge。
 - 未做：`open_url` 指定浏览器（夸克/Edge 新窗口）与多意图拆步，仍待后续。
+
+### 6.3 模型实体第一刀已落地并实测（2026-12-25 下午）
+
+- PaperSpace 新增 `src/entity_bridge.h/.cpp`：后台 Winsock 线程监听 `127.0.0.1:8077`，只碰互斥量保护的命令队列/状态快照；渲染线程每帧排空命令并发布快照（不把网络/推理塞进渲染线程）。
+- API：`GET /entity/state`；`POST /entity/move`（世界坐标或 `card` + `u/v/standoff/duration`）；`POST /entity/aim`（`card`/`hwnd`，`card=-1` 清除）；`POST /entity/owner`（local/cloud/none）；`POST /entity/stop`、`POST /entity/reset`。
+- 视觉与规则：面向相机的菱形主体（本地青蓝 / 云端紫 / 无主灰）+ 指向焦点卡的射线 + 焦点卡脉动描边；用户悬停蓝/拖动橙描边保留。实体目标点夹在默认视野内（`x∈[-1.08,1.08], y∈[-0.35,0.95]`），避免最左/最右列飞出去。
+- 8081 开关联动：`POST /mode` 立即推 `owner`（约 0.5~0.9s 生效）；`GET /status` 节流重试；纯本地硬约束不变。
+- 模型操作闭环：`ai_scheduler.py` 新增 `entity_state / entity_move / entity_aim / entity_stop` 工具。云端模式走 `_cloud_agent`（DeepSeek 标准 function calling）；纯本地模式走本地意图模型 `_understand_tool`（qwen3:8b），绝不触发云端。
+- 实测：
+  - 视觉：`--entity-selftest` 固定相机截图确认——local 青色实体 + 青色焦点框；切 cloud 后紫色实体 + 指向 #6 的紫色光束 + 紫色焦点框。
+  - 本地模式：`POST /chat {"prompt":"让模型实体飞到抖音那张卡片并指向它"}` 11.6s 返回 `plan=工具调度：entity_move`，实体 `owner=local, focus=1「抖音…Edge」`。
+  - 云端模式：切 cloud 后 `POST /chat` 5.1s 返回 `plan=云端大脑驱动模型实体`，实体 `owner=cloud, focus=6「AI 调度…Edge」`，答案明确说明未动用户鼠标/视角。
+- 尚未做：实体在卡内执行动作（`act`，如点击/输入/滚动，需与 CDP/桌面执行层对接）、租约 TTL/抢占（claim/lease）、实体互斥；当前同一时刻只有一个模型实体，`owner` 只是归属标记与配色，本地/云端同时调用时后到者覆盖。
