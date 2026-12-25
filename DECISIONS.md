@@ -32,3 +32,21 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - 反证（改完上游后重跑）：`Set-Content -LiteralPath sandbox\shot1.png -Value ''` 后单独跑 `python run_task.py --verify-png sandbox\shot1.png` → FAIL / exit=2，原因：字节数 2 <= 10KB、PNG 签名不符、缺少 IHDR；随后重跑 s1 恢复。
 
 **升级注意**：`uv tool upgrade windows-mcp` 可能覆盖 `_snapshot_helpers.py`，升级后需按本节重新打补丁（或检查上游是否已支持环境变量）；`start-server.cmd` 的环境变量与计划任务不受影响。
+
+## 2026-12-25 08:10 截图判据 Oracle 修正：4a 自报尺寸 + 4b WMI 显卡当前分辨率
+
+**背景**：commit `b62fabe` 推送后 Actions run #15（job 159787622660）在 ⑫ 失败：`exit=2 判定=FAIL 卡耗时=0.585s`，`宽高不在真实显示器集合`，IHDR 仍为 `3840x2160`、PNG 568,388 bytes。根因不是截图回归，而是原第 4 条 oracle `EnumDisplayMonitors` 只在交互会话 Session 1 有值，GitHub Actions 自托管 runner 以 `DESKTOP-ROH11L8\localai` 服务身份运行在 Session 0，枚举为空，属“本地人跑绿、CI 跑不出来”的取证方式缺陷。
+
+**决定**（TRAE 宝 2026-12-25 08:03 指示）：不选 WMI/注册表混用，不放宽 CI，不改低权 runner；把第 4 条拆成两条都能在 Session 0 取证的来源：
+- **4a 抓降采样**：PNG IHDR 宽高必须等于 MCP `Screenshot` 响应文本里自报的 Original Size（`Screenshot Original Size: (W,H)`（降采样时）或 `Screenshot Size: (W,H)`（未降采样时））。`MAX_IMAGE_WIDTH=1920` 的 bug 即由此抓住：它自报 3840×2160、实际发 1920×1080。
+- **4b 抓 DPI 虚拟化**：IHDR 宽高必须落在 `Win32_VideoController.CurrentHorizontalResolution/CurrentVerticalResolution` 集合里（显卡驱动当前模式，Session 0 可读）。
+- `EnumDisplayMonitors` 保留但只作 `仅本会话参考` 打印，不参与判定。
+- `declared` 缺失或 WMI 集合为空 → 判 `UNVERIFIABLE` / exit=3；已确认的结构/尺寸不符仍判 `FAIL` / exit=2。
+
+**改动范围**：`run_task.py` 的 `verify_png(path, declared=None)`、`parse_declared_size`、`wmi_display_sizes`、`print_png_info`、`verify_png_cli`、`run_screenshot` 传入 declared 与三态退出码（0/2/3）；`selftest.py` ⑫ 独立向 MCP 再取一次截图响应解析 declared、独立调用 `Win32_VideoController` 取 WMI 集合并复算。护栏（`allow_read` / `allow_write`）与写盘逻辑未动。
+
+**验收（本地，2026-12-25 08:06 左右）**：
+- `s1.json` → PASS / exit=0；IHDR 3840×2160；declared=3840x2160；WMI=[3840x2160]。
+- `selftest.py` → 12 PASS / 0 FAIL / exit=0；⑫ 输出 `declared=3840x2160 wmi=[3840x2160]`。
+- 4a 反证：把 `start-server.cmd` 的 `WINDOWS_MCP_MAX_IMAGE_WIDTH/HEIGHT` 临时改回 1920/1080，按交互会话重启 MCP，重跑 `s1.json` → FAIL / exit=2，原因明确含 `IHDR 1920x1080 != declared 3840x2160`（同时 4b 报不在 WMI 集合）；之后恢复 3840/2160 并重启，重跑 s1 → PASS / exit=0。
+- 4K vs 1080 体积/耗时排查：查看两张实际截图，1080 是同一 4K 桌面经 LANCZOS 缩小后的略糊版本；画面约 33% 像素为纯黑终端区域，PNG 对大面积纯色压缩率极高，故反证时 4K 557,821 bytes 只比 1080 496,389 bytes 略大、耗时接近（MCP 0.270s vs 0.281s），不存在第二条缩放路径。早期 568 KB / 784 KB 是不同桌面快照，不能直接横比。

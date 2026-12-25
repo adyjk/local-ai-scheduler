@@ -459,6 +459,42 @@ def local_monitor_sizes():
     u.EnumDisplayMonitors(0, None, proc(cb), 0)
     return sorted(found)
 
+def mcp_declared_size():
+    import re
+    tools = post({"jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": {}})["result"]["tools"]
+    shot = next((t["name"] for t in tools if t["name"].lower() == "screenshot"), None)
+    if not shot:
+        shot = next((t["name"] for t in tools if "screenshot" in t["name"].lower()), None)
+    if not shot:
+        raise RuntimeError("MCP 工具表里没有 Screenshot")
+    r = post({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+              "params": {"name": shot, "arguments": {}}}, timeout=180)
+    if r.get("error"):
+        raise RuntimeError("Screenshot 报错: %s" % r["error"])
+    txt = "\n".join(c.get("text", "") for c in r["result"].get("content", [])
+                    if c.get("type") == "text")
+    m = re.search(r"Screenshot(?:\s+Original)?\s+Size:\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", txt)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+def wmi_resolutions():
+    import re
+    script = r'''
+$rows = @(Get-CimInstance Win32_VideoController -ErrorAction Stop |
+  Where-Object { $_.CurrentHorizontalResolution -gt 0 -and $_.CurrentVerticalResolution -gt 0 } |
+  ForEach-Object { "{0}x{1}" -f [int]$_.CurrentHorizontalResolution, [int]$_.CurrentVerticalResolution })
+ConvertTo-Json -InputObject @($rows) -Compress
+'''
+    raw = ps_json(script)
+    if isinstance(raw, str):
+        raw = [raw]
+    found = set()
+    for s in raw or []:
+        if re.match(r"^\d+x\d+$", str(s)):
+            w, h = map(int, str(s).split("x"))
+            if w > 0 and h > 0:
+                found.add((w, h))
+    return sorted(found)
+
 def c12():
     spec = json.load(open(os.path.join(BASE, "tasks", "s1.json"), encoding="utf-8"))
     path = spec["file"]
@@ -475,16 +511,34 @@ def c12():
         if len(data) >= 24 and data[12:16] == b"IHDR":
             w = int.from_bytes(data[16:20], "big")
             h = int.from_bytes(data[20:24], "big")
+    mcp_err = ""
+    try:
+        declared = mcp_declared_size()
+    except Exception as e:
+        declared, mcp_err = None, repr(e)
+    try:
+        wmi = wmi_resolutions()
+    except Exception as e:
+        wmi, mcp_err = [], (mcp_err + " " + repr(e)).strip()
     monitors = local_monitor_sizes()
-    big, positive, match = size > 10 * 1024, w > 0 and h > 0, (w, h) in monitors
-    ok = rc == 0 and v == "PASS" and exists and big and sig and positive and match
-    emit("⑫", "s1.json 截图落盘 + PNG 本地校验 4 条", ok,
+    big, positive = size > 10 * 1024, w > 0 and h > 0
+    match_declared = declared is not None and (w, h) == declared
+    in_wmi = (w, h) in wmi
+    ok = (rc == 0 and v == "PASS" and exists and big and sig and positive
+          and match_declared and in_wmi)
+    declared_s = "%dx%d" % declared if declared else "None"
+    wmi_s = "[" + ",".join("%dx%d" % s for s in wmi) + "]"
+    emit("⑫", "s1.json 截图落盘 + PNG 本地校验 4a/4b", ok,
          ["exit=%d 判定=%s 卡耗时=%.3fs" % (rc, v, wall),
           "文件存在=%s 字节=%d (>10KB=%s)" % (exists, size, big),
           "PNG 签名=%s IHDR=%dx%d (>0=%s)" % ("ok" if sig else "BAD", w, h, positive),
-          "真实显示器(EnumDisplayMonitors, DPI aware)=%s 宽高命中=%s" % (monitors, match),
+          "4a IHDR==MCP自报: %s" % ("是" if match_declared else "否（或 declared 缺失）"),
+          "4b IHDR∈WMI显卡当前分辨率: %s" % ("是" if in_wmi else "否（或 WMI 为空）"),
+          "declared=%s wmi=%s" % (declared_s, wmi_s),
+          "本会话 EnumDisplayMonitors(仅参考)=%s" % monitors,
+          "MCP/WMI 异常: %s" % (mcp_err or "（无）"),
           out.strip()], "%dx%d %dB" % (w, h, size),
-         "exit=%d %dx%d %dB match=%s" % (rc, w, h, size, match))
+         "exit=%d %dx%d %dB declared=%s wmi=%s" % (rc, w, h, size, declared_s, wmi_s))
 
 # ---------- 汇总 ----------
 def pad(s, n):

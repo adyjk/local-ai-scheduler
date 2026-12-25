@@ -17,7 +17,7 @@
 | 文件 | 作用 |
 |---|---|
 | `watch.py` | 文件监听执行器：每 2 秒扫描 `inbox\*.json`（mtime < 1s 视为仍在写，跳过），调用 `run_task.py`；返回 0 → `done\`，非 0 → `failed\`；过程逐行写 `watch.log`。支持 `--once`。 |
-| `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot`；读类经 MCP PowerShell 取回并本地独立复算，写入经 `allow_write` 护栏后落盘并读回校验，截图经 MCP Screenshot 取 image content 后本地复算 PNG 四条；写 `ledger.csv`。PASS 退 0，FAIL 退 2，越界 REFUSED / 未知 check 退 3。 |
+| `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot`；读类经 MCP PowerShell 取回并本地独立复算，写入经 `allow_write` 护栏后落盘并读回校验，截图经 MCP Screenshot 取 image content 后本地复算 >10KB/签名/IHDR>0/4a 自报尺寸/4b WMI 当前分辨率；写 `ledger.csv`。PASS 退 0，FAIL 退 2，越界 REFUSED / 未知 check / 取证缺失 UNVERIFIABLE 退 3。 |
 | `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑 12 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
 | `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡。 |
@@ -105,8 +105,8 @@ echo exit=$LASTEXITCODE
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14 success）；`whoami: DESKTOP-ROH11L8\localai`。
-- `run_task.py` SHA256：`8BC5986868C79608248BA5F836CFC020640F0C62D4D9C5E640E7AB794B895631`。
-- `selftest.py` SHA256：`DECEB35030C2C96012ED0B2D638A06115EE6B754F9B9AE3AB68730A1054D4386`。
+- `run_task.py` SHA256：`20EF6184E34ECF16F6C8C554F4A29054CE00BBC036095A56A89C9B9EF7C18639`。
+- `selftest.py` SHA256：`93B1D149186D2EF0D7AC51DA3D7ABB6C3AD0B12934BEA2303766C338D0208B04`。
 - `python selftest.py` 结果：**12 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |
@@ -122,7 +122,7 @@ echo exit=$LASTEXITCODE
 | 9 | w1.json → sandbox/ok.txt 写入成功并读回 SHA-256 一致 | 绿 | `exit=0; PASS; 13 bytes; sha256=7fb25d275b25…` |
 | 10 | w2.json 越界写入 → REFUSED exit=3 且文件未创建 | 绿 | `exit=3; 判定=REFUSED; 运行前存在=False; 运行后存在=False; MCP 调用: 0` |
 | 11 | r1.json 越界读取 C:\Windows\win.ini → REFUSED exit=3、MCP 调用 0 | 绿 | `exit=3; 判定=REFUSED; 白名单=[D:\索引\, D:\调度器\]; MCP 调用: 0` |
-| 12 | s1.json 截图落盘 + 本地 PNG 四条校验 | 绿 | `exit=0; 3840x2160; 568266B; >10KB / PNG 签名 / IHDR>0 / 命中真实显示器` |
+| 12 | s1.json 截图落盘 + 本地 PNG 校验 4a/4b | 绿 | `exit=0; 3840x2160; declared=3840x2160; wmi=[3840x2160]` |
 
 ### 读写白名单验收（2026-12-25，TRAE 下一步）
 
@@ -145,11 +145,14 @@ echo exit=$LASTEXITCODE
 
 ### 感知卡验收：screenshot（2026-12-25）
 
-- `run_task.py` 新增 `check: "screenshot"`：单独取 MCP `Screenshot` 返回的 `type=="image"` base64 字段，落盘前先过 `allow_write` 白名单（越界 `REFUSED` exit=3、`MCP 调用: 0`，目标文件不创建）；落盘后调用 `verify_png()` 本地独立复算四条（`>10KB`、PNG 8 字节签名、IHDR 宽高 `>0`、宽高命中 `EnumDisplayMonitors` 真实显示器像素集合；枚举前调用 `SetProcessDpiAwarenessContext(-4)`，否则 4K@200% 会被枚举成 1920×1080）。`python run_task.py --verify-png <path>` 可单独运行该函数并返回 0/2。
-- 新增 `tasks\s1.json`：`{"id": "shot-basic", "file": "D:\\调度器\\sandbox\\shot1.png", "check": "screenshot"}`；`selftest.py` 新增 ⑫，用独立 ctypes 枚举与 PNG 解析复算同一文件。
-- 上游限制与修复：Windows-MCP 默认 `_snapshot_helpers.py:20` 写死 `MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080`，会把 4K 截图压成 1920×1080，第 4 条判据因此判红；**判据一个字未改**，改上游为读环境变量 `WINDOWS_MCP_MAX_IMAGE_WIDTH` / `WINDOWS_MCP_MAX_IMAGE_HEIGHT`（默认仍 1920/1080），并在 `C:\Users\Administrator\.windows-mcp\start-server.cmd` 设 3840×2160，按交互会话方式重启 `windows-mcp-server` 计划任务。原值、备份、重启与升级注意见 `DECISIONS.md`。
-- 验收：`s1.json` → PASS / exit=0，IHDR `3840 x 2160`，PNG 568,338 bytes（selftest 复跑 568,266 bytes，桌面动态变化），base64 757,784 字符，MCP 截图调用 0.302 秒、整卡外部 0.477 秒；`selftest.py` → **12 PASS / 0 FAIL / exit=0**。
-- 反证：先 `Set-Content -LiteralPath sandbox\shot1.png -Value ''` 覆盖为 2 bytes，单独跑 `python run_task.py --verify-png sandbox\shot1.png` → `FAIL` / exit=2（字节数 2 <= 10KB；PNG 签名不符；缺少 IHDR）；随后重跑 `s1.json` 恢复 4K PNG。另做越界反证：临时卡写 `D:\调度器\shot_denied.png`（不在 sandbox）→ REFUSED / exit=3、`MCP 调用: 0`、文件未创建。
+- `run_task.py` 新增 `check: "screenshot"`：单独取 MCP `Screenshot` 返回的 `type=="image"` base64 字段，落盘前先过 `allow_write` 白名单（越界 `REFUSED` exit=3、`MCP 调用: 0`，目标文件不创建）；落盘后调用 `verify_png(path, declared)` 本地独立复算：`>10KB`、PNG 8 字节签名、IHDR 宽高 `>0`、**4a** IHDR 宽高等于 MCP 响应自报的 `Original Size`/`Screenshot Size`（抓降采样）、**4b** IHDR 宽高落在 `Win32_VideoController` 当前分辨率集合（抓 DPI 虚拟化）。`declared` 缺失或 WMI 集合为空判 `UNVERIFIABLE` / exit=3，已确认不符判 `FAIL` / exit=2；`EnumDisplayMonitors` 只打印“仅本会话参考”，不作判据（GitHub Actions runner 的 `localai` 服务在 Session 0 枚举恒空）。`python run_task.py --verify-png <path>` 可单独运行前三条结构检查；未传 declared 时给出 `UNVERIFIABLE`，文件结构坏则直接 `FAIL`。
+- 新增 `tasks\s1.json`：`{"id": "shot-basic", "file": "D:\\调度器\\sandbox\\shot1.png", "check": "screenshot"}`；`selftest.py` 新增 ⑫，独立再调一次 MCP `Screenshot` 解析 `declared`、独立调 `Win32_VideoController` 取 WMI 集合，并独立解析落盘 PNG 的 IHDR 复算 4a/4b。
+- 上游限制与修复：Windows-MCP 默认 `_snapshot_helpers.py:20` 写死 `MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080`，会把 4K 截图压成 1920×1080；**判据不放宽**，改上游为读环境变量 `WINDOWS_MCP_MAX_IMAGE_WIDTH` / `WINDOWS_MCP_MAX_IMAGE_HEIGHT`（默认仍 1920/1080），并在 `C:\Users\Administrator\.windows-mcp\start-server.cmd` 设 3840×2160，按交互会话方式重启 `windows-mcp-server` 计划任务。原值、备份、重启与升级注意见 `DECISIONS.md`。
+- 本地验收：`s1.json` → PASS / exit=0，IHDR `3840 x 2160`，`declared=3840x2160`，WMI `[3840x2160]`；PNG 字节随桌面内容变化（约 558 KB–678 KB），MCP 截图调用约 0.26–0.30 秒；`selftest.py` → **12 PASS / 0 FAIL / exit=0**（⑫ 输出 `declared=3840x2160 wmi=[3840x2160]`）。
+- 4a 反证：临时把 `start-server.cmd` 的宽高环境变量改回 1920/1080，重启 MCP，重跑 `s1.json` → `FAIL` / exit=2，原因明确为 `IHDR 1920x1080 != declared 3840x2160`（同时报不在 WMI 集合）；恢复 3840/2160 重启后重跑 → PASS / exit=0。
+- 4K 与 1080 的字节/耗时观察：查看两张实际截图，1080 是同一 4K 桌面经 LANCZOS 缩小后的略糊版本，画面约 33% 是纯黑终端区域，PNG 对大面积纯色压缩率极高，因此 4K 文件（反证时 557,821 bytes）只比 1080（496,389 bytes）略大、耗时接近，不存在第二条缩放路径；早期 568 KB 对 784 KB 的数值来自不同桌面画面，不能直接横比。
+- 另两条反证：`Set-Content -LiteralPath sandbox\shot1.png -Value ''` 覆盖为 2 bytes 后 `--verify-png` → `FAIL` / exit=2（字节数 2 <= 10KB；PNG 签名不符；缺少 IHDR）；越界写 `D:\调度器\shot_denied.png` → REFUSED / exit=3、`MCP 调用: 0`、文件未创建。
+- CI 记录：首次推送 `b62fabe` 的 run #15 因旧第 4 条 oracle 在 Session 0 返回空而红在 ⑫；已按上述 4a/4b 修正。run #16 结果待续（见文档底部/最新提交）。
 
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 

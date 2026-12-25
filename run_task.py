@@ -1,4 +1,4 @@
-import json, sys, csv, os, urllib.request, urllib.error, base64, hashlib, time, ctypes
+import json, sys, csv, os, re, subprocess, urllib.request, urllib.error, base64, hashlib, time, ctypes
 from ctypes import wintypes
 from datetime import datetime
 
@@ -215,18 +215,56 @@ def monitor_sizes():
     u.EnumDisplayMonitors(0, None, proc(cb), 0)
     return sorted(found)
 
-def verify_png(path):
-    """本地独立复算四条：>10KB、PNG 签名、IHDR 宽高 >0、宽高属于真实显示器像素集合。"""
+def parse_declared_size(text):
+    # MCP 降采样时打印 Screenshot Original Size: (W,H)，未降采样时打印 Screenshot Size: (W,H)
+    m = re.search(r"Screenshot(?:\s+Original)?\s+Size:\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", text or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+def wmi_display_sizes():
+    # Win32_VideoController 的当前模式来自显卡驱动，Session 0 也能读，作为 4b 的跨会话真值
+    ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+              "$ErrorActionPreference='Stop'; "
+              "Get-CimInstance Win32_VideoController | ForEach-Object { "
+              "$w=[int]$_.CurrentHorizontalResolution; $h=[int]$_.CurrentVerticalResolution; "
+              "if ($w -gt 0 -and $h -gt 0) { Write-Output ('{0}x{1}' -f $w, $h) } }")
+    try:
+        r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", script],
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=20,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        return []
+    found = set()
+    if r.returncode == 0:
+        for line in (r.stdout or "").splitlines():
+            m = re.match(r"^\s*(\d+)\s*x\s*(\d+)\s*$", line)
+            if m:
+                w, h = int(m.group(1)), int(m.group(2))
+                if w > 0 and h > 0:
+                    found.add((w, h))
+    return sorted(found)
+
+def format_sizes(sizes):
+    return "[" + ", ".join("%dx%d" % s for s in sizes) + "]"
+
+def verify_png(path, declared=None):
+    """本地独立复算：>10KB、PNG 签名、IHDR 宽高 >0、4a IHDR==MCP自报、4b IHDR∈WMI显卡当前分辨率。
+    declared（MCP 响应的 Original Size）缺失或 WMI 为空时判 UNVERIFIABLE，不猜；EnumDisplayMonitors 只作本会话参考打印。"""
     info = {"exists": os.path.isfile(path), "size": 0, "sig_ok": False,
-            "width": 0, "height": 0, "monitors": monitor_sizes(), "reasons": []}
+            "width": 0, "height": 0, "declared": declared,
+            "wmi": wmi_display_sizes(), "monitors": monitor_sizes(),
+            "reasons": [], "unverifiable": []}
     if not info["exists"]:
         info["reasons"].append("文件不存在")
+        info["verdict"] = "FAIL"
         return False, info
     try:
         with open(path, "rb") as f:
             data = f.read()
     except OSError as e:
         info["reasons"].append("读取失败: %s" % e)
+        info["verdict"] = "FAIL"
         return False, info
     info["size"] = len(data)
     if info["size"] <= MIN_PNG_BYTES:
@@ -237,13 +275,37 @@ def verify_png(path):
     if len(data) >= 24 and data[12:16] == b"IHDR":
         info["width"] = int.from_bytes(data[16:20], "big")
         info["height"] = int.from_bytes(data[20:24], "big")
-        if info["width"] <= 0 or info["height"] <= 0:
+        w, h = info["width"], info["height"]
+        if w <= 0 or h <= 0:
             info["reasons"].append("宽高必须 > 0")
-        if (info["width"], info["height"]) not in info["monitors"]:
-            info["reasons"].append("宽高不在真实显示器集合")
+        else:
+            if declared is None:
+                info["unverifiable"].append("MCP 响应里没有自报尺寸 declared，4a 无法核对")
+            elif (w, h) != declared:
+                info["reasons"].append("IHDR %dx%d != declared %dx%d" % (w, h, declared[0], declared[1]))
+            if not info["wmi"]:
+                info["unverifiable"].append("WMI Win32_VideoController 分辨率集合为空，4b 无法核对")
+            elif (w, h) not in info["wmi"]:
+                info["reasons"].append("IHDR %dx%d 不在 WMI 显卡当前分辨率集合 %s" % (w, h, format_sizes(info["wmi"])))
     else:
         info["reasons"].append("缺少 IHDR")
-    return (not info["reasons"]), info
+    if info["reasons"]:
+        info["verdict"] = "FAIL"
+    elif info["unverifiable"]:
+        info["verdict"] = "UNVERIFIABLE"
+    else:
+        info["verdict"] = "PASS"
+    return (info["verdict"] == "PASS"), info
+
+def print_png_info(info):
+    declared = info["declared"]
+    print("MCP自报  :", "%dx%d" % declared if declared else "（未提供）")
+    print("WMI 集合 :", format_sizes(info["wmi"]))
+    print("本会话显示器(仅参考):", format_sizes(info["monitors"]))
+    if info["reasons"]:
+        print("原因    :", "; ".join(info["reasons"]))
+    if info["unverifiable"]:
+        print("无法核对:", "; ".join(info["unverifiable"]))
 
 def verify_png_cli(path):
     ok, info = verify_png(path)
@@ -252,11 +314,9 @@ def verify_png_cli(path):
     print("字节数  :", info["size"])
     print("PNG 签名:", "ok" if info["sig_ok"] else "BAD")
     print("宽高    : %s x %s" % (info["width"], info["height"]))
-    print("显示器  :", info["monitors"])
-    if info["reasons"]:
-        print("原因    :", "; ".join(info["reasons"]))
-    print("判定    :", "PASS" if ok else "FAIL")
-    return 0 if ok else 2
+    print_png_info(info)
+    print("判定    :", info["verdict"])
+    return 0 if info["verdict"] == "PASS" else (2 if info["verdict"] == "FAIL" else 3)
 
 def run_screenshot(tid, path):
     # 护栏必须在门外：先比对 allow_write 根目录，不在里面就不发任何 MCP 调用
@@ -303,6 +363,8 @@ def run_screenshot(tid, path):
     content = call_content(shot, {}, timeout=180)
     elapsed = time.time() - t0
     img = next((c for c in content if c.get("type") == "image"), None)
+    text_meta = "\n".join(c.get("text", "") for c in content if c.get("type") == "text")
+    declared = parse_declared_size(text_meta)
     if not img or not img.get("data"):
         texts = "".join(c.get("text", "") for c in content)[:100]
         print("任务    :", tid)
@@ -333,7 +395,7 @@ def run_screenshot(tid, path):
         f.write(raw)
     os.replace(tmp, path)
 
-    ok, info = verify_png(path)
+    ok, info = verify_png(path, declared)
     print("任务    :", tid)
     print("文件    :", path)
     print("校验    : screenshot")
@@ -343,14 +405,12 @@ def run_screenshot(tid, path):
     print("落盘字节:", info["size"])
     print("PNG 签名:", "ok" if info["sig_ok"] else "BAD")
     print("宽高    : %s x %s" % (info["width"], info["height"]))
-    print("显示器  :", info["monitors"])
-    if info["reasons"]:
-        print("原因    :", "; ".join(info["reasons"]))
-    print("判定    :", "PASS" if ok else "FAIL")
+    print_png_info(info)
+    print("判定    :", info["verdict"])
     record(tid, path, "%dx%d %d" % (info["width"], info["height"], info["size"]),
            "mime=%s bytes=%d call=%.3fs" % (img.get("mimeType", ""), info["size"], elapsed),
-           "PASS" if ok else "FAIL")
-    sys.exit(0 if ok else 2)
+           info["verdict"])
+    sys.exit(0 if info["verdict"] == "PASS" else (2 if info["verdict"] == "FAIL" else 3))
 
 def main():
     spec = json.load(open(sys.argv[1], encoding="utf-8"))

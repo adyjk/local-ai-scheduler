@@ -35,7 +35,7 @@
 
 ## 4. 缺口
 
-1. **感知层部分接入（2026-12-25）**：`run_task.py` 新增 `check: "screenshot"`，经 MCP `Screenshot` 取回真实 3840×2160 PNG 落盘（先过 `allow_write` 护栏），并由本地 `verify_png()` 独立复算四条（>10KB、PNG 签名、IHDR>0、宽高∈真实显示器像素集合）；`selftest` ⑫ 验收 12 绿，写/读/截图越界反例齐全。尚未完成：先用 `D:\索引` 控件树或 MCP `Snapshot` 做「对象是否存在」的前置确认，再接窗口/控件级感知。
+1. **感知层部分接入（2026-12-25）**：`run_task.py` 新增 `check: "screenshot"`，经 MCP `Screenshot` 取回真实 3840×2160 PNG 落盘（先过 `allow_write` 护栏），并由本地 `verify_png()` 独立复算：>10KB、PNG 签名、IHDR>0、4a IHDR==MCP 自报 Original Size、4b IHDR∈WMI `Win32_VideoController` 当前分辨率集合（可在 Session 0 取证）；`declared` 缺失或 WMI 空判 UNVERIFIABLE；`selftest` ⑫ 验收 12 绿，写/读/截图越界与 4a 降采样反证齐全。尚未完成：先用 `D:\索引` 控件树或 MCP `Snapshot` 做「对象是否存在」的前置确认，再接窗口/控件级感知。
 2. **记忆层未接入**：`index.db` / `mem0-local` / `DECISIONS.md` 三级都还没被调度器读写；每件活都是零记忆冷启动，同类活无法复用上次结论。
 3. **权限分级（部分落地，2026-12-25）**：`projects.json` 已标 read/write/danger；调度器新增 `policy.json` 的 `allow_write` / `allow_read` 路径白名单，`write_file` 与 `line_count`/`char_count`/`dir_count` 都在任何 MCP 调用前拦截越界路径（REFUSED exit=3、`MCP 调用: 0`），由 selftest ⑨/⑩/⑪ 验收并做放宽白名单反证。尚未完成：按 `projects.json` 的 danger 级别做项目级调用准入（Windows-MCP 仍可被直接调用）。
 
