@@ -1,0 +1,71 @@
+# 当前架构与能力边界（2026-12-25，供 TRAE / 元宝评审）
+
+> 目的：同步“本地模型到底能操作什么、哪一层负责什么、当前卡在哪”，请 TRAE 宝和元宝判断下一步是补 `ai_scheduler` 的桌面工具层，还是把网页/多浏览器操作统一收口到 `agent\cdp_agent.py`。
+
+## 1. 三条链路（目前互相独立）
+
+### A. PaperSpace（纯展示/3D 窗口墙，不含模型）
+
+- 仓库：<https://github.com/adyjk/PaperSpace>，最新 `61b5899`（已推送 `main`）
+- 技术栈：C++20 + Win32 + D3D11 + WGC；纯 UI 线程渲染，无 HTTP/JSON/CDP/LLM 依赖。
+- 已完成：
+  - 顶层窗口逐帧 WGC 抓帧为 3D 平面卡片；
+  - 魔方主体第三人称 / `V` 切第一人称；
+  - 左键长按拖卡：卡片在视平面跟手移动，同时保留主体/视角前后俯仰与左右转头（`61b5899`，实测 pitch -7.2°→+2.4° 且卡片中心位移）；
+  - 指针模式：壳保持前台、系统光标、输入转发到真实窗口；Chromium/Edge 的 `PostMessage` 鼠键转发仍基本不可靠，需走 CDP 才是正路。
+- 定位：**展示层**；不应把模型/网络/CDP 塞进 C++ 渲染线程。
+
+### B. `D:\tools\ai_scheduler.py`（聊天 + 轻量桌面工具调度，端口 8081）
+
+- 网页：`D:\tools\web_ui.html`（2026-12-25 已重写为极简对话页，标题 `AI 调度 · 对话`；旧版备份 `web_ui.html.bak_theater_20261225`）。
+- 模型：Ollama `127.0.0.1:11434`，角色模型里 `qwen2.5-coder-tools:14b` / `qwen2.5:14b-instruct` / `qwen3.5:27b` 等。
+- 工具调度（`_understand_tool` + `_execute_tool`）：
+  - 先用本地模型把用户话解析成 JSON：`launch / close / open_url / hotkey / type / none`；
+  - 白名单 `apps.json`：记事本、计算器、画图、资源管理器、任务管理器、cmd、**浏览器→msedge.exe**、设置、截图工具、微信、QQ 等；
+  - `launch` 后若要输入文字：等 1.8s → 用**窗口标题关键词**（`_window_keywords`: 中文名 + exe 名，如 `浏览器`、`msedge`）调 `_activate_window` → 确认前台 `_foreground_matches` 后才 `SendInput` 输入；
+  - `open_url` 只用默认浏览器 `os.startfile(url)`；**没有按浏览器指定打开、没有新窗口、没有键鼠坐标/截图闭环、没有 DOM 读取**。
+
+#### 已实际暴露的失败（截图）
+
+用户请求大意：新窗口打开某网页，B 站用夸克浏览器，抖音用 Edge。模型调用 `launch 浏览器 + text` 后返回：
+
+> 已打开「浏览器」；但没能切换到它的窗口，怕输错地方，文字先没输入。
+
+代码层原因（已核对 `ai_scheduler.py` 2035–2460 行）：
+
+1. `_window_keywords("浏览器")` 只产生 `["浏览器", "msedge"]`，而 Edge 实际窗口标题是 `AI 调度 · 对话 和另外 2 个页面 - 个人 - Microsoft​ Edge` —— 两个关键词都不在标题里，`_foreground_matches` 恒 False，`_activate_window` 按标题枚举也找不到；
+2. 根因是**按窗口标题而不是进程/AUMID 认窗口**：标题由网页标题决定，和程序身份无关；
+3. 工具 schema 只有单一 `open_url`，没有“指定浏览器/新建窗口”；`apps.json` 白名单里 `浏览器` 写死 `msedge.exe`，没有夸克；
+4. 单句里“打开两个站点 + 不同浏览器 + 新窗口”被压成一个 `launch + text`，模型没有多步计划/逐步骤验证；
+5. 这说明的是**桌面工具层与验收不可靠**，不能直接推导成“本地模型完全不能操作”。
+
+### C. `D:\调度器` + `agent\cdp_agent.py`（本地模型操作网页的已验证闭环）
+
+- 仓库：<https://github.com/adyjk/local-ai-scheduler>，最新 `b87f2d3`（与 `origin/main` 对齐）。
+- 调度：`watch.py` 监听 `inbox\*.json` → `run_task.py` → 三态判定 PASS/FAIL/UNVERIFIABLE 或 REFUSED，全部写 `ledger.csv`。
+- 网页动作层：`agent\cdp_agent.py`（Playwright + 专用 Edge CDP `9223` + `D:\调度器\edge_profile` + Ollama `qwen2.5:14b-instruct`）：
+  - 模型只做**候选编号选择** `{"pick": N, "why": "..."}`；动作只允许程序构造的 `nav / type / click / wait / read`，不信任模型给选择器/JS；
+  - `policy.json`：`allow_domains: ["cn.bing.com"]`、`allow_actions: ["nav","type","click","read","wait"]`、`allow_write: ["D:\\调度器\\sandbox\\"]`；
+  - 动作后遍历所有页面校验域名，越界页关闭并 REFUSED / exit=3；
+  - 已完成并实测：`probe.html` 表单填写、真实必应搜索读标题、模型在混合 DOM 候选中选“下一页”、翻页并把第二页标题原子落盘 `sandbox\bing_p2.json`；反例（错期望/删候选/越界域名/越界输出）全部真红/REFUSED。
+- 边界：目前只开放 `cn.bing.com`，只走自己拉起的专用 Edge，**尚未接多浏览器（夸克/默认 Edge）、桌面窗口切换、截图视觉闭环或 PaperSpace 展示**。
+
+## 2. 需要两位帮忙判断的问题
+
+1. 用户看到“已打开浏览器但没能切换窗口”，实际模型能操作吗？按目前代码，应该怎样向用户准确定义“能操作”的边界（受控网页自动化 ≠ 任意桌面操作）？
+2. 修 `ai_scheduler` 工具层是否值得先做这几件：
+   - 用进程 ID / 可执行文件 / AUMID 认窗口，而不是标题关键词；
+   - `open_url` 支持指定浏览器（Edge / 夸克）+ 新建窗口参数；
+   - `launch/type` 改成“动作 + 观察（截图或 UIA）→ 验证前台标题/进程 → 再输入”的闭环；
+   - 多意图拆步骤、逐步汇报。
+3. 还是应该改成**路由**：凡“网页/表单/搜索/登录后抓数据”统一交给 `D:\调度器\agent\cdp_agent.py`（扩多站点 profile），`ai_scheduler` 只负责聊天和展示进度；桌面 App 操作再另做 UIA/截图通道？
+4. 近期最小可验收目标建议选哪一个：
+   - a) 让 `ai_scheduler` 能“按指定浏览器打开指定网址并核实窗口”；
+   - b) 把 CDP agent 扩到 2 个站点/2 个浏览器 profile，并在 8081 页面显示 job 进度；
+   - c) PaperSpace 只读展示层（订阅 `done\<id>.result.json` / 事件流做高亮与回放）。
+
+## 3. 可复现证据
+
+- PaperSpace：`git log --oneline -3` → `61b5899` / `4636e53` / `72bba92`；运行进程 `PaperSpace.exe`，日志 `build\Release\paperspace.log`。
+- 本地服务：`127.0.0.1:11434` Ollama；`127.0.0.1:8000` Windows-MCP；`0.0.0.0:8081` `ai_scheduler.py --web`；`127.0.0.1:9223` 专用 Edge CDP。
+- 已验证网页卡：`tasks\p1.json`/`p2.json`/`p3.json`/`p5.json`/`p6.json` → PASS；`p2_wrong`/`p3_wrong`/`p5_no_pager`/`p6_no_pager` → FAIL；`p4_leak`/`p6_badout` → REFUSED。
