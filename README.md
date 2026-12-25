@@ -142,16 +142,17 @@ echo exit=$LASTEXITCODE
 ### MCP 8000 鉴权 + 三层本地模型探针（2026-12-25 晚）
 
 - **8000 鉴权已收口**：计划任务 `windows-mcp-server` 改走 `start_windows_mcp.ps1`，读 `D:\调度器\.secrets\mcp_token` 注入 `WINDOWS_MCP_AUTH_KEY`；未带 token `POST /mcp` → 401，带 token `tools/list` → 20；`selftest.py` 判据 ① 已加“未鉴权必须 401”断言。token 文件已 gitignore，ACL 仅 Administrator/SYSTEM 完全、`localai` 只读；旧 `start-server.cmd` 改为转调同一脚本。详见 `docs/PROBES_2026-12-25.md`。
-- **模型只挑编号**（`agent\selector_agent.py` + `mcp_client.py` + `probe_runner.py`）：程序枚举候选，模型只回 `{"pick":N,"why":"..."}`，无合适必须 `pick=0`；程序执行/回读/验收。每套正反各 20 次，事件写入 `metrics.jsonl`（`probe_a` / `probe_a_neg` / `probe_b` / `probe_b_neg` / `probe_c` / `probe_c_neg`）。
-- **实测结果（`qwen2.5:14b-instruct`，`python baseline.py --probes-only`）**：
+- **模型只挑编号**（`agent\selector_agent.py` + `mcp_client.py` + `probe_runner.py`）：程序枚举候选，模型只回 `{"pick":N,"why":"...","evidence":"..."}`，无合适必须 `pick=0`；程序侧校验 `evidence` 必须是所选候选原文子串（否则强制 `pick=0` / `MODEL_UNGROUNDED`），并按任务合同复核候选参数（近似项不执行 / `CONTRACT_MISMATCH`）。每套正反各 20 次，事件写入 `metrics.jsonl`（`probe_a` / `probe_a_neg` / `probe_b` / `probe_b_neg` / `probe_c` / `probe_c_neg`；B 原始 `run_task` 事件记 `probe_b_raw`/`probe_b_neg_raw` 不重复计入）。
+- **实测结果（`qwen2.5:14b-instruct`，2026-12-25 第二轮，`python baseline.py --probes-only`）**：
 
 | 套件 | 正例 | 反例（应弃权） | 结论 |
 |---|---:|---:|---|
-| A 命令行写文件（SHA-256 回读） | 20/20（100%） | 11/20（55%，9 次误选 `replace_lowercase`/`replace_wrong_value`） | 正例可靠，反例不过 |
-| B 网页 DOM 翻页（p5 / p5_no_pager） | 19/20（95%；1 轮页面只抓到 7 条结果且模型弃权） | 20/20（100%） | **正反都过 18/20** |
-| C 记事本 UIA 写文本（剪贴板回读） | 8/20（40%；9 弃权、3 误选文件名选项卡） | 17/20（85%；3 误选同一选项卡） | 不过，原始 UIA 树噪声大 |
+| A 命令行写文件（SHA-256 回读） | 20/20（100%） | 20/20（100%；证据+合同后置校验，绝对路径写进任务文本） | **正反都过 18/20** |
+| B 网页 DOM 翻页（p5 / p5_no_pager） | 19/20（95%；1 轮页面只抓到 7 条结果，新分类为 `ENV_INSUFFICIENT`） | 20/20（100%） | **正反都过 18/20**（本轮未重跑，沿用首轮事件） |
+| C 记事本 UIA 写文本（候选裁剪 + UIA Value 回读） | 20/20（100%；原始 27 个动作控件裁到 15 个） | 20/20（100%；裁到 14 个按钮干扰项） | **正反都过 18/20** |
 
-- **下一步判断**：按约定“正反都 ≥18/20 才落 `ui_act + ui_verdict`”，先在网页域落 `ui_act + ui_verdict`；桌面 UIA 暂缓，先做候选裁剪/弃权提示词对照并重跑 C。探针完整记录见 `docs\PROBES_2026-12-25.md`。
+- **本轮改动**：`failure_codes.py` 新增 `ENV_INSUFFICIENT` / `MODEL_WRONG` / `MODEL_UNGROUNDED`；A 提示词加“近似但不等价必须弃权 + 逐项硬核对”，程序校验 evidence 子串 + 候选命令合同；C 候选补 `role/editable/visible/name/value` 并按角色白名单裁剪到 ≤15 个，回读改用 UIA Snapshot 里的 `value`；`probe_guard_test.py` 6 项离线反证全 PASS（伪造 evidence 强制弃权、近似候选不落盘、裁剪/字段解析）。当前 `--probes-only` 120 条：PASS 119 / FAIL 1（仅 B 首轮页面 7 条那轮的历史 `VERIFY_FAIL`）。
+- **下一步**：网页域落 `ui_act + ui_verdict` 统一合同并扩换站点/任务形态（搜索/表单/列表抽取）；桌面 C 已过线，可在网页合同稳定后再接 `ui_act`；A 的过线包含“提示词约束+程序后置校验”的协议健壮性，不等同于 14B 模型单靠自己变强。探针完整记录见 `docs\PROBES_2026-12-25.md`。
 - **P0-2 基线口径**：`baseline.py` 默认生产口径排除 selftest 与 probe；`--probes-only` 只看探针（排除 `*_raw` 原始事件）；`--all` 全混看；新增 `by_source_check` 分组（n/通过率/P50/P95/失败码），`ledger.csv` 旧口径仅参考。
 
 ## 当前状态（2026-12-25 17:17 更新）

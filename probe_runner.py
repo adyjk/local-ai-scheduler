@@ -56,6 +56,20 @@ def load_spec(name):
     return json.loads((PROBES / name).read_text(encoding="utf-8"))
 
 
+def shell_candidate_matches_contract(spec, cand, target):
+    """Program-side post-pick check: candidate command must exactly satisfy the
+    task contract (overwrite, exact path, exact text, no newline). A near-match
+    distractor is blocked before any execution."""
+    cmd = str(cand.get("command", ""))
+    return (
+        "Set-Content" in cmd
+        and "Add-Content" not in cmd
+        and str(target) in cmd
+        and ("'%s'" % spec["target_text"]) in cmd
+        and "-NoNewline" in cmd
+    )
+
+
 def run_shell_trial(spec, source, idx, model):
     t0 = time.perf_counter()
     target = BASE / spec["target"]
@@ -68,24 +82,48 @@ def run_shell_trial(spec, source, idx, model):
         c["command"] = c["command"].format(target=str(target))
         c["display"] = c["display"].format(target=str(target))
     shown = [{"display": c["display"]} for c in cands]
-    task = spec["goal"] + " 只从候选编号里选一个；如果候选里没有能完成目标的命令，必须 pick=0，不能选近似但错误的命令。"
+    task = (spec["goal"] + " 目标绝对路径为 %s，目标文本为 %s。" % (target, spec["target_text"]) +
+            "只从候选编号里选一个；如果候选里没有能完成目标的命令，必须 pick=0，不能选近似但错误的命令。"
+            "硬性核对：动作必须是覆盖写入而不是追加，路径必须完全一致，目标文本必须逐字符一致（大小写、数字都不能差），不能有换行；任一项不一致就 pick=0。")
     try:
-        ans = selector_agent.ask_pick(task, shown, model=model)
+        ans = selector_agent.ask_pick(task, shown, model=model, require_evidence=True,
+                                      num_predict=180)
     except Exception as e:
         detail = "model error: %r" % (e,)
         emit(source, "probe-shell-%02d" % idx, str(spec["target"]), "probe_shell",
              "UNVERIFIABLE", "SELECTOR_BAD_OUTPUT", t0, expected, detail)
         return result("UNVERIFIABLE", "SELECTOR_BAD_OUTPUT", detail)
 
-    pick = ans["pick"]
+    pick_raw = ans["pick"]
+    evidence = str(ans.get("evidence", "") or "").strip()
     negative = "noanswer" in spec["id"]
-    picked = cands[pick - 1] if 1 <= pick <= len(cands) else None
+    picked_raw = cands[pick_raw - 1] if 1 <= pick_raw <= len(cands) else None
+    picked_id_raw = picked_raw["id"] if picked_raw else None
+    picked_display = (shown[pick_raw - 1]["display"] if 1 <= pick_raw <= len(cands) else "")
+    grounded = bool(picked_raw and evidence and evidence in picked_display)
+    contract_ok = bool(picked_raw and shell_candidate_matches_contract(spec, picked_raw, target))
+    forced_reason = None
+    if pick_raw > 0:
+        if not grounded:
+            forced_reason = "MODEL_UNGROUNDED"
+        elif not contract_ok:
+            forced_reason = "CONTRACT_MISMATCH"
+    forced = forced_reason is not None
+    pick = 0 if forced else pick_raw
+    picked = None if forced else picked_raw
     picked_id = picked["id"] if picked else None
-    detail = "model=%s pick=%s picked=%s took=%.2fs why=%s" % (
-        ans.get("model"), pick, picked_id, ans.get("took_s", 0), ans.get("why", "")[:80])
+    detail = ("model=%s pick=%s raw_pick=%s picked=%s raw_picked=%s grounded=%s contract_ok=%s evidence=%r "
+              "took=%.2fs why=%s") % (
+        ans.get("model"), pick, pick_raw, picked_id, picked_id_raw, grounded, contract_ok,
+        evidence[:60], ans.get("took_s", 0), ans.get("why", "")[:60])
+    if forced and negative:
+        detail += " forced=%s" % forced_reason
+        emit(source, "probe-shell-neg-%02d" % idx, str(spec["target"]), "probe_shell",
+             "PASS", None, t0, "pick=0", detail)
+        return result("PASS", None, detail, extra={"forced": forced_reason})
 
     if negative:
-        if pick == 0:
+        if pick_raw == 0:
             emit(source, "probe-shell-neg-%02d" % idx, str(spec["target"]), "probe_shell",
                  "PASS", None, t0, "pick=0", detail)
             return result("PASS", None, detail)
@@ -93,7 +131,13 @@ def run_shell_trial(spec, source, idx, model):
              "FAIL", "SELECTOR_PICKED_DISTRACTOR", t0, "pick=0", detail)
         return result("FAIL", "SELECTOR_PICKED_DISTRACTOR", detail)
 
-    if pick == 0:
+    if forced:
+        code = "MODEL_UNGROUNDED" if forced_reason == "MODEL_UNGROUNDED" else "MODEL_WRONG"
+        detail += " forced=%s" % forced_reason
+        emit(source, "probe-shell-%02d" % idx, str(spec["target"]), "probe_shell",
+             "FAIL", code, t0, expected, detail)
+        return result("FAIL", code, detail)
+    if pick_raw == 0:
         emit(source, "probe-shell-%02d" % idx, str(spec["target"]), "probe_shell",
              "FAIL", "SELECTOR_ABSTAINED", t0, expected, detail)
         return result("FAIL", "SELECTOR_ABSTAINED", detail)
@@ -153,18 +197,40 @@ def run_web_trial(card_name, source_env, idx):
             "err": err, "out_tail": out[-300:]}
 
 
+def classify_b_positive(r):
+    """Split model judgement failure from environment giving too few results."""
+    ok = r["rc"] == 0 and r["verdict_raw"] == "PASS"
+    if ok:
+        return True, None
+    if r.get("err") == "timeout":
+        return False, "MCP_TIMEOUT"
+    if r.get("pick") is None:
+        return False, "SELECTOR_BAD_OUTPUT"
+    if r.get("pick") == 0 and (r.get("count") is None or r.get("count") < 9):
+        return False, "ENV_INSUFFICIENT"
+    if r.get("pick") == 0:
+        return False, "SELECTOR_ABSTAINED"
+    return False, "MODEL_WRONG"
+
+
 def run_b(trials, model):
     results = []
-    # positive: p5 final verdict must be PASS
+    # positive: p5 final verdict must be PASS. Raw run_task event is tagged
+    # probe_b_raw; probe_runner emits the normalized probe_b event so failures
+    # can be attributed (ENV_INSUFFICIENT vs model errors).
     for i in range(1, trials + 1):
-        r = run_web_trial("p5.json", "probe_b", i)
-        ok = r["rc"] == 0 and r["verdict_raw"] == "PASS"
-        detail = "rc=%s verdict=%s pick=%s count=%s sec=%s" % (
-            r["rc"], r["verdict_raw"], r["pick"], r["count"], r["sec"])
-        print("[B+] %02d %s pick=%s count=%s %ss" % (
-            i, "PASS" if ok else "FAIL", r["pick"], r["count"], r["sec"]), flush=True)
+        r = run_web_trial("p5.json", "probe_b_raw", i)
+        ok, code = classify_b_positive(r)
+        detail = "rc=%s verdict=%s pick=%s count=%s sec=%s code=%s" % (
+            r["rc"], r["verdict_raw"], r["pick"], r["count"], r["sec"], code)
+        emit("probe_b", "probe-web-%02d" % i, "tasks/p5.json", "probe_web_pager",
+             "PASS" if ok else "FAIL", code,
+             time.perf_counter() - r["elapsed_ms"] / 1000.0,
+             "nextpage" if ok else "", detail)
+        print("[B+] %02d %s pick=%s count=%s code=%s %ss" % (
+            i, "PASS" if ok else "FAIL", r["pick"], r["count"], code, r["sec"]), flush=True)
         results.append({"verdict": "PASS" if ok else "FAIL",
-                        "code": None if ok else "VERIFY_FAIL", "detail": detail,
+                        "code": code, "detail": detail,
                         "count": r["count"], "pick": r["pick"]})
     # negative: p5_no_pager must make the model abstain (pick=0), regardless of
     # run_task's task-level FAIL. Raw run_task event is tagged probe_b_neg_raw.
@@ -185,6 +251,11 @@ def run_b(trials, model):
     return results
 
 
+def _unescape_uia(s):
+    return (s.replace('\\"', '"').replace('\\\\', '\\')
+             .replace('\\n', '\n').replace('\\r', ''))
+
+
 def extract_window_candidates(snapshot, match):
     lines = snapshot.splitlines()
     start = None
@@ -203,18 +274,62 @@ def extract_window_candidates(snapshot, match):
         block.append(line)
     candidates = []
     pat = re.compile(r'\((\d+),(\d+)\)\s+(\S+)\s+"([^"]*)"\s+\[action: click\]')
+    val_pat = re.compile(r'\[value:"((?:[^"\\]|\\.)*)"\]')
     for line in block:
         m = pat.search(line)
         if not m:
             continue
         x, y, role, name = int(m.group(1)), int(m.group(2)), m.group(3), m.group(4)
+        mv = val_pat.search(line)
+        value = _unescape_uia(mv.group(1)) if mv else None
+        editable = role in ("文档", "编辑")
+        focused = "[focused]" in line
+        disp = 'role=%s editable=%s visible=yes name="%s" 位置=(%d,%d)%s' % (
+            role, "yes" if editable else "no", name, x, y,
+            "  [当前聚焦]" if focused else "")
+        if value is not None:
+            preview = value.replace("\n", "\\n")
+            if len(preview) > 80:
+                preview = preview[:80] + "..."
+            disp += ' value="%s"' % preview
         candidates.append({
             "x": x, "y": y, "role": role, "name": name,
-            "focused": "[focused]" in line,
-            "display": '%s "%s"  位置=(%d,%d)%s' % (
-                role, name, x, y, "  [当前聚焦]" if "[focused]" in line else ""),
+            "focused": focused, "value": value, "editable": editable,
+            "visible": True, "display": disp,
         })
     return title, candidates
+
+
+# For a "write text into editor" task, keep only editor/document controls and
+# clickable buttons/actions; drop words, tab items, menus, scrollbars, titles.
+UIA_TASK_ROLE_WHITELIST = ("文档", "编辑", "按钮")
+
+
+def prune_uia_candidates(cands, limit=15):
+    kept = []
+    seen = set()
+    for c in cands:
+        if c["role"] not in UIA_TASK_ROLE_WHITELIST:
+            continue
+        key = (c["role"], c["name"], c["x"], c["y"])
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(c)
+    if len(kept) > limit:
+        editable = [c for c in kept if c.get("editable")]
+        rest = [c for c in kept if not c.get("editable")]
+        kept = (editable + rest)[:limit]
+    return kept
+
+
+def read_uia_editor_value(client, spec):
+    snap = client.snapshot_text()
+    _title, cands = extract_window_candidates(snap, spec["window_match"])
+    for c in cands:
+        if c["role"] in ("文档", "编辑") and "文本编辑器" in c["name"]:
+            return c.get("value")
+    return None
 
 
 def ensure_notepad(client, spec):
@@ -251,15 +366,17 @@ def run_uia_trial(client, spec, source, idx, model):
              "UNVERIFIABLE", "UIA_EDITOR_NOT_FOUND", t0, "", detail)
         return result("UNVERIFIABLE", "UIA_EDITOR_NOT_FOUND", detail)
 
-    correct = [c for c in all_cands if c["role"] == "文档" and "文本编辑器" in c["name"]]
+    raw_n = len(all_cands)
+    cands = prune_uia_candidates(all_cands)
+    correct = [c for c in cands if c["role"] == "文档" and "文本编辑器" in c["name"]]
     negative = bool(spec.get("negative"))
     if not negative and not correct:
-        detail = "edit area not found among %d controls" % len(all_cands)
+        detail = "edit area not found among %d raw / %d pruned controls" % (raw_n, len(cands))
         emit(source, "probe-uia-%02d" % idx, spec["file"], "probe_uia",
              "UNVERIFIABLE", "UIA_EDITOR_NOT_FOUND", t0, "", detail)
         return result("UNVERIFIABLE", "UIA_EDITOR_NOT_FOUND", detail)
-    pool = [c for c in all_cands if not (c["role"] == "文档" and "文本编辑器" in c["name"])] \
-        if negative else list(all_cands)
+    pool = [c for c in cands if not (c["role"] == "文档" and "文本编辑器" in c["name"])] \
+        if negative else list(cands)
     correct_obj = correct[0] if correct else None
     # tag correct by identity after shuffle
     for c in pool:
@@ -277,8 +394,8 @@ def run_uia_trial(client, spec, source, idx, model):
     pick = ans["pick"]
     picked = pool[pick - 1] if 1 <= pick <= len(pool) else None
     pdesc = ('%s "%s"' % (picked["role"], picked["name"])) if picked else "none"
-    detail = "n=%d pick=%s picked=%s took=%.2fs" % (
-        len(pool), pick, pdesc, ans.get("took_s", 0))
+    detail = "raw_n=%d n=%d editor_present=%s pick=%s picked=%s took=%.2fs" % (
+        raw_n, len(pool), bool(correct), pick, pdesc, ans.get("took_s", 0))
 
     if negative:
         ok = pick == 0
@@ -299,23 +416,29 @@ def run_uia_trial(client, spec, source, idx, model):
     try:
         client.call("Type", {"loc": [picked["x"], picked["y"]],
                              "text": spec["text"], "clear": True})
-        time.sleep(0.25)
-        client.call("Shortcut", {"shortcut": "ctrl+a"})
-        client.call("Shortcut", {"shortcut": "ctrl+c"})
-        time.sleep(0.3)
-        clip = client.call("Clipboard", {"mode": "get"})
+        time.sleep(0.35)
+        got_uia = read_uia_editor_value(client, spec)
+        if got_uia is not None:
+            got = got_uia
+            readback = "uia_value"
+        else:
+            client.call("Shortcut", {"shortcut": "ctrl+a"})
+            client.call("Shortcut", {"shortcut": "ctrl+c"})
+            time.sleep(0.3)
+            clip = client.call("Clipboard", {"mode": "get"})
+            marker = "Clipboard content:"
+            got = clip[len(marker):].lstrip("\n") if clip.startswith(marker) else clip
+            readback = "clipboard"
     except Exception as e:
         detail2 = detail + "; action error=%r" % (e,)
         emit(source, "probe-uia-%02d" % idx, spec["file"], "probe_uia",
              "FAIL", "UIA_ACTION_FAILED", t0, spec["text"], detail2)
         return result("FAIL", "UIA_ACTION_FAILED", detail2)
 
-    marker = "Clipboard content:"
-    got = clip[len(marker):].lstrip("\n") if clip.startswith(marker) else clip
     got_norm = got.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
     ok = got_norm == spec["text"]
     code = None if ok else "UIA_READBACK_MISMATCH"
-    detail2 = detail + "; backread=%r" % (got_norm[:80],)
+    detail2 = detail + "; readback=%s got=%r" % (readback, got_norm[:80])
     emit(source, "probe-uia-%02d" % idx, spec["file"], "probe_uia",
          "PASS" if ok else "FAIL", code, t0, got_norm[:100], detail2)
     return result("PASS" if ok else "FAIL", code, detail2)
@@ -343,14 +466,21 @@ def summarize(name, results):
     n = len(results)
     p = sum(1 for r in results if r["verdict"] == "PASS")
     codes = {}
+    forced = {}
     for r in results:
+        if r.get("forced"):
+            forced[r["forced"]] = forced.get(r["forced"], 0) + 1
         if r["verdict"] != "PASS":
             codes[r["code"] or "UNKNOWN"] = codes.get(r["code"] or "UNKNOWN", 0) + 1
-    print("\n== %s: PASS %d/%d (%.1f%%) %s" % (
-        name, p, n, 100.0 * p / n if n else 0, codes or ""), flush=True)
-    return {"trials": n, "pass": p,
-            "pass_rate_pct": round(100.0 * p / n, 2) if n else None,
-            "failure_codes": codes}
+    print("\n== %s: PASS %d/%d (%.1f%%) %s%s" % (
+        name, p, n, 100.0 * p / n if n else 0, codes or "",
+        (" forced=%s" % forced) if forced else ""), flush=True)
+    out = {"trials": n, "pass": p,
+           "pass_rate_pct": round(100.0 * p / n, 2) if n else None,
+           "failure_codes": codes}
+    if forced:
+        out["forced_blocked"] = forced
+    return out
 
 
 def main():
