@@ -2,23 +2,25 @@
 
 > 本文件由 `progress_sync.py` 自动生成，只陈述可复核的机器事实，不替代 `README.md` 的人工结论。
 > 请勿手工编辑；同一组输入连续生成字节一致；不包含机器名、用户名或绝对路径。
+> `chore(progress):` 自动进度提交不计入代码 HEAD、最近提交和领先/落后，避免自激循环。
 
 ## 1. 代码状态
 
 - 分支：`main`
-- HEAD：`60f8410d537e` chore(progress): auto sync [skip ci]
-- origin/main：`60f8410d537e`
-- 领先/落后 origin/main：ahead 0 / behind 0
-- 未提交改动（不含 PROGRESS.md）：0 个
-- 待推送提交：0 个
+- 代码 HEAD（排除自动进度提交）：`847ce052f873` feat(progress): add auto progress snapshot sync with guarded commit/push
+- origin/main 最新非进度提交：`847ce052f873`
+- 代码提交领先/落后：ahead 0 / behind 0
+- 未提交改动（不含 PROGRESS.md）：1 个
+  - ` M progress_sync.py`
+- 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
-- `60f8410` chore(progress): auto sync [skip ci]
 - `847ce05` feat(progress): add auto progress snapshot sync with guarded commit/push
 - `37673f3` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
 - `742e7be` fix(p0-1b): classify empty result slots as unverifiable and verify refusals
 - `c0f7b2d` feat(p0-1): move web verdict from cdp_agent to run_task
+- `44bca66` feat: task card schema v1, fixed failure codes and baseline metrics
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -37,7 +39,7 @@
 
 ## 6. Runner 汇总（runner_last_run.log）
 
-- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 20:31:30
+- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 20:46:26
 
 ## 7. Watcher 状态
 

@@ -218,19 +218,43 @@ def watch_facts():
     return out
 
 
+def is_progress_subject(s):
+    return str(s or "").startswith("chore(progress):")
+
+
+def last_nonprogress_commit(rev=None):
+    args = ["log", "-60", "--format=%H%x09%s"]
+    if rev:
+        args.append(rev)
+    rc, out, _ = git(args)
+    if rc == 0:
+        for ln in out.splitlines():
+            if "\t" in ln:
+                h, s = ln.split("\t", 1)
+                if not is_progress_subject(s):
+                    return h, s
+    return "", ""
+
+
 def collect():
     facts = {}
     rc, head, _ = git(["rev-parse", "HEAD"])
-    facts["head"] = head.strip() if rc == 0 else ""
+    facts["raw_head"] = head.strip() if rc == 0 else ""
+    code_head, code_subject = last_nonprogress_commit()
+    if not code_head:
+        code_head, code_subject = facts["raw_head"], ""
+    facts["head"] = code_head
+    facts["head_subject"] = code_subject
     rc, branch, _ = git(["rev-parse", "--abbrev-ref", "HEAD"])
     facts["branch"] = branch.strip() if rc == 0 else ""
-    rc, subject, _ = git(["log", "-1", "--format=%s"])
-    facts["head_subject"] = subject.strip() if rc == 0 else ""
     rc, origin, _ = git(["rev-parse", "--verify", "origin/main"])
     facts["origin"] = origin.strip() if rc == 0 else ""
+    origin_code, _ = last_nonprogress_commit("origin/main") if facts["origin"] else ("", "")
+    facts["origin_code"] = origin_code
     ahead = behind = None
-    if facts["origin"]:
-        rc, cnt, _ = git(["rev-list", "--left-right", "--count", "origin/main...HEAD"])
+    if code_head and origin_code:
+        rc, cnt, _ = git(["rev-list", "--left-right", "--count",
+                          "%s...%s" % (origin_code, code_head)])
         if rc == 0 and cnt.strip():
             parts = cnt.split()
             if len(parts) == 2:
@@ -240,13 +264,16 @@ def collect():
     entries = git_status_entries()
     facts["dirty_all"] = entries
     facts["dirty_nonprogress"] = nonprogress_dirty(entries)
-    rc, log_out, _ = git(["log", "-5", "--format=%h%x09%s"])
+    rc, log_out, _ = git(["log", "-40", "--format=%h%x09%s"])
     facts["recent_commits"] = []
     if rc == 0:
         for ln in log_out.splitlines():
             if "\t" in ln:
                 h, s = ln.split("\t", 1)
-                facts["recent_commits"].append((h, s))
+                if not is_progress_subject(s):
+                    facts["recent_commits"].append((h, s))
+            if len(facts["recent_commits"]) >= 5:
+                break
     facts["outgoing"] = []
     facts["nonprogress_outgoing"] = []
     if facts["origin"]:
@@ -256,7 +283,7 @@ def collect():
                 if "\t" in ln:
                     h, s = ln.split("\t", 1)
                     facts["outgoing"].append((h, s))
-                    if not s.startswith("chore(progress):"):
+                    if not is_progress_subject(s):
                         facts["nonprogress_outgoing"].append((h, s))
     facts["selftest"] = selftest_facts()
     facts["baseline"] = baseline_facts()
@@ -272,17 +299,19 @@ def render(facts):
     lines.append("")
     lines.append("> 本文件由 `progress_sync.py` 自动生成，只陈述可复核的机器事实，不替代 `README.md` 的人工结论。")
     lines.append("> 请勿手工编辑；同一组输入连续生成字节一致；不包含机器名、用户名或绝对路径。")
+    lines.append("> `chore(progress):` 自动进度提交不计入代码 HEAD、最近提交和领先/落后，避免自激循环。")
     lines.append("")
     lines.append("## 1. 代码状态")
     lines.append("")
     lines.append("- 分支：`%s`" % (facts.get("branch") or "（未知）"))
     head = facts.get("head") or ""
-    lines.append("- HEAD：`%s` %s" % (head[:12] if head else "（未知）",
-                                      facts.get("head_subject") or ""))
-    origin = facts.get("origin") or ""
-    lines.append("- origin/main：`%s`" % (origin[:12] if origin else "（未拉取/未知）"))
+    lines.append("- 代码 HEAD（排除自动进度提交）：`%s` %s" % (
+        head[:12] if head else "（未知）", facts.get("head_subject") or ""))
+    origin_code = facts.get("origin_code") or ""
+    lines.append("- origin/main 最新非进度提交：`%s`" % (
+        origin_code[:12] if origin_code else "（未拉取/未知）"))
     ahead, behind = facts.get("ahead"), facts.get("behind")
-    lines.append("- 领先/落后 origin/main：ahead %s / behind %s" % (
+    lines.append("- 代码提交领先/落后：ahead %s / behind %s" % (
         "?" if ahead is None else ahead, "?" if behind is None else behind))
     dirty = facts.get("dirty_nonprogress") or []
     lines.append("- 未提交改动（不含 PROGRESS.md）：%d 个" % len(dirty))
@@ -290,12 +319,10 @@ def render(facts):
         lines.append("  - `%s`" % ln)
     if len(dirty) > 10:
         lines.append("  - … 其余 %d 个" % (len(dirty) - 10))
-    outgoing = facts.get("outgoing") or []
     nonprog = facts.get("nonprogress_outgoing") or []
-    if outgoing:
-        lines.append("- 待推送提交：%d 个（其中非进度提交 %d 个）" % (len(outgoing), len(nonprog)))
-    else:
-        lines.append("- 待推送提交：0 个")
+    lines.append("- 待推送的非进度提交：%d 个" % len(nonprog))
+    for h, s in nonprog[:5]:
+        lines.append("  - `%s` %s" % (h, s))
     lines.append("")
 
     lines.append("## 2. 最近提交")
@@ -499,7 +526,7 @@ def do_commit_push():
             for ln in outg.splitlines():
                 if "\t" in ln:
                     h, s = ln.split("\t", 1)
-                    if not s.startswith("chore(progress):"):
+                    if not is_progress_subject(s):
                         nonprog.append((h, s))
         if nonprog:
             state["last_result"] = "STALE_NONPROGRESS_AHEAD"
