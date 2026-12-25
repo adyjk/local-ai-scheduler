@@ -7,19 +7,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- 代码 HEAD（排除自动进度提交）：`5fce320dd22c` docs: add TRAE/TapTap/WorkBuddy multi-AI hub proposals and merged plan
-- origin/main 最新非进度提交：`5fce320dd22c`
+- 代码 HEAD（排除自动进度提交）：`26e5acd97a21` docs: clarify parallel lane excludes real foreground desktop
+- origin/main 最新非进度提交：`26e5acd97a21`
 - 代码提交领先/落后：ahead 0 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
+- `26e5acd` docs: clarify parallel lane excludes real foreground desktop
+- `4589d3c` docs: correct PaperSpace boundary in multi-AI hub plans
+- `004a7e4` docs: add TRAE, TapTap and WorkBuddy reviews for cloud AI bridge
+- `a2e3a0d` docs: publish real source, web snapshot and environment review pack for cloud AI bridge
 - `5fce320` docs: add TRAE/TapTap/WorkBuddy multi-AI hub proposals and merged plan
-- `1e63e4a` docs: add user role/cost constraints to multi-AI hub brief
-- `c4eff83` docs: add multi-AI hub discussion brief for TRAE, TapTap and WorkBuddy
-- `3856af3` docs: add discussion brief for TRAE and TapTap AI with playwright-mcp A/B results
-- `1a54ebd` experiment(web): A/B playwright-mcp backend vs cdp on B pager probe (10+10)
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -36,10 +36,10 @@
 
 ## 6. Runner 汇总（runner_last_run.log）
 
-- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-26 00:26:48
+- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-26 01:04:37
 
 ## 7. Watcher 状态
 
 - watch.pid=24744，alive=True，inbox 待处理=0 个
-- 最近事件：`selftest_002634.json` exit=0
+- 最近事件：`selftest_010421.json` exit=0
 
