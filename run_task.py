@@ -500,12 +500,16 @@ def run_web_check(tid, spec, flag, spec_path):
     oracle = spec.get("oracle", "exact")
     got = data.get("hint") if flag == "read" else data.get("got")
     got = "" if got is None else str(got)
-    if oracle in ("titles", "structure"):
+    picked = data.get("picked") or {}
+    pick_txt = "pick=%s label=%s" % (picked.get("pick"), picked.get("label"))
+    if oracle in ("titles", "structure", "pagination"):
         ok = (data.get("status") == "PASS") and r.returncode == 0
     else:
         ok = (got == expect) and r.returncode == 0
     print("agent读回:", repr(got))
-    if oracle in ("titles", "structure"):
+    if oracle == "pagination":
+        print("选中候选:", pick_txt, "role=", picked.get("role"))
+    if oracle in ("titles", "structure", "pagination"):
         print("agent返回:", data.get("status"), "page_loaded=", data.get("page_loaded"),
               "title=", repr(data.get("page_title", "")))
     print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
@@ -513,7 +517,10 @@ def run_web_check(tid, spec, flag, spec_path):
     print("判定    :", "PASS" if ok else "FAIL")
     if not ok and data.get("reason"):
         print("原因    :", data["reason"])
-    record(tid, path, expect, got, "PASS" if ok else "FAIL")
+    ledger_val = got
+    if oracle == "pagination":
+        ledger_val = "%s; %s" % (pick_txt, data.get("reason") or got)
+    record(tid, path, expect, ledger_val, "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 2)
 
 def main():

@@ -293,7 +293,122 @@ def wait_for_results(page, spec):
     return n, waited
 
 
-def build_candidates(state, spec, policy):
+def dom_mixed_candidates(page, spec):
+    """For pagination goal: program builds click candidates from live DOM.
+
+    Mixes pager links (下一页 / 2 / 3), result links and sidebar links so the model
+    must read labels and choose a pager entry; drop_roles removes real candidates
+    to test that the model answers pick=0 instead of clicking a distractor.
+    """
+    drop_roles = [str(x) for x in (spec.get("drop_roles") or [])]
+    raw = page.evaluate(
+        """({dropRoles}) => {
+            document.querySelectorAll('[data-ps-cand]').forEach(e => e.removeAttribute('data-ps-cand'));
+            const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+            const clean = e => (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+            const buckets = {pager: [], result: [], side: []};
+            const seen = new Set();
+            const add = (e, role, label) => {
+                if (!e || seen.has(e) || !vis(e)) return false;
+                if (dropRoles.includes(role)) return false;
+                seen.add(e);
+                buckets[role].push({el: e, role: role, label: label});
+                return true;
+            };
+            let n = 0;
+            for (const a of document.querySelectorAll('#b_results .b_pag a')) {
+                if (a.classList.contains('sb_pagS') || !a.getAttribute('href')) continue;
+                const t = clean(a).slice(0, 12) || (a.getAttribute('aria-label') || a.getAttribute('title') || '').trim().slice(0, 12);
+                if (!t) continue;
+                if (add(a, 'pager', '分页:' + t) && ++n >= 4) break;
+            }
+            n = 0;
+            for (const a of document.querySelectorAll('#b_results > li.b_algo h2 a')) {
+                const t = clean(a).slice(0, 20);
+                if (!t) continue;
+                if (add(a, 'result', '结果:' + t) && ++n >= 3) break;
+            }
+            n = 0;
+            for (const a of document.querySelectorAll('#b_context a, #b_results > li.b_ans a, aside a')) {
+                const t = clean(a).slice(0, 20);
+                if (!t) continue;
+                if (add(a, 'side', '侧栏:' + t) && ++n >= 3) break;
+            }
+            return {
+                pager: buckets.pager.map(x => ({role: x.role, label: x.label})),
+                result: buckets.result.map(x => ({role: x.role, label: x.label})),
+                side: buckets.side.map(x => ({role: x.role, label: x.label})),
+                handles: (() => {
+                    const all = [].concat(buckets.pager, buckets.result, buckets.side);
+                    all.forEach((it, i) => it.el.setAttribute('data-ps-cand', String(i + 1)));
+                    const m = {};
+                    all.forEach((it, i) => { m[it.role + '|' + it.label] = '[data-ps-cand="' + (i + 1) + '"]'; });
+                    return m;
+                })()
+            };
+        }""",
+        {"dropRoles": drop_roles},
+    )
+    # Interleave roles deterministically: pager entries are not at fixed index 1.
+    order_plan = ["result", "pager", "side", "result", "pager", "result", "pager", "side", "side"]
+    idx = {"pager": 0, "result": 0, "side": 0}
+    cands = []
+    for role in order_plan:
+        bucket = raw.get(role) or []
+        i = idx[role]
+        if i >= len(bucket):
+            continue
+        it = bucket[i]
+        idx[role] = i + 1
+        sel = (raw.get("handles") or {}).get(role + "|" + it["label"])
+        if not sel:
+            continue
+        cands.append({"kind": "click", "sel": sel, "role": role, "label": it["label"]})
+    # Re-number DOM markers in final candidate order so pick=N maps to [data-ps-cand="N"].
+    old_sels = [c["sel"] for c in cands]
+    if old_sels:
+        page.evaluate(
+            "(sels) => { const els = sels.map(s => document.querySelector(s));"
+            " els.forEach((el, i) => { if (el) el.setAttribute('data-ps-cand', String(i + 1)); }); }",
+            old_sels,
+        )
+        for i, c in enumerate(cands):
+            c["sel"] = '[data-ps-cand="%d"]' % (i + 1)
+    log("[cands] DOM generated %d: %s" % (
+        len(cands), " | ".join("%d.%s(%s)" % (i + 1, c["label"], c["role"]) for i, c in enumerate(cands))))
+    return cands
+
+
+def wait_for_pagination_change(page, spec, first_before):
+    """Poll result headings until first title changes and count >= min_results (no URL oracle)."""
+    sel = spec.get("result_sel", "#b_results > li.b_algo h2")
+    want = int(spec.get("min_results", 5))
+    timeout_s = float(spec.get("timeout_s", 8))
+    t0 = time.time()
+    titles = []
+    first = ""
+    changed = False
+    while time.time() - t0 < timeout_s:
+        try:
+            titles = page.evaluate(
+                "(sel) => Array.from(document.querySelectorAll(sel))"
+                ".map(e => (e.innerText || '').trim()).filter(Boolean)",
+                sel,
+            )
+            first = titles[0] if titles else ""
+            changed = bool(first and first_before and first != first_before)
+            if changed and len(titles) >= want:
+                break
+        except Exception:
+            titles, first, changed = [], "", False
+        page.wait_for_timeout(250)
+    waited = time.time() - t0
+    log("[wait] pagination changed=%s first=%r results=%d need>=%d waited=%.2fs" % (
+        changed, first[:40], len(titles), want, waited))
+    return {"changed": changed, "first": first, "count": len(titles), "waited_s": round(waited, 2)}
+
+
+def build_candidates(state, spec, policy, page=None):
     """Program-built action whitelist filtered by policy allow_actions. Model only sees numbers."""
     allowed = set(str(x) for x in policy.get("allow_actions", []))
     cands = []
@@ -303,6 +418,14 @@ def build_candidates(state, spec, policy):
         click_sel = spec.get("click_sel", "")
         want = spec.get("input", "")
         titles = state.get("result_titles") or []
+        if spec.get("oracle") == "pagination":
+            if "type" in allowed and state.get("input_present") and state.get("input_value") != want:
+                return [{"kind": "type", "sel": inp_sel, "text": want,
+                         "submit": bool(spec.get("press_enter", True)),
+                         "label": f"点击搜索框 {inp_sel} 填入 {want} 并回车"}]
+            if titles and "click" in allowed and page is not None:
+                return dom_mixed_candidates(page, spec)
+            return []
         if "type" in allowed and state.get("input_present") and state.get("input_value") != want:
             cands.append({"kind": "type", "sel": inp_sel, "text": want,
                           "submit": bool(spec.get("press_enter", True)),
@@ -343,7 +466,7 @@ def extract_json(text):
 
 def ask_model(state, cands, spec):
     model = spec.get("model", DEFAULT_MODEL)
-    task = spec.get("task") or (
+    task = spec.get("task") or spec.get("goal") or (
         f"把输入框 {spec.get('input_sel', '#q')} 填入 {spec.get('input', 'hello-ui-1')}，"
         f"再点击提交按钮，让输出变成 {spec.get('expect', '')}。"
     )
@@ -358,7 +481,9 @@ def ask_model(state, cands, spec):
     messages = [
         {"role": "system", "content": (
             "你是网页操作决策器。根据任务、页面状态和候选动作，只选一个最合适的下一步。"
-            "只能从候选编号中选一个；如果候选为空或都不能推进任务，必须 pick=0。"
+            "只能从候选编号中选一个；如果候选为空，或候选里没有能推进当前目标的动作"
+            "（例如目标是把结果翻到下一页，但候选里没有分页项），必须 pick=0，"
+            "不能用搜索结果、侧栏等无关项凑数。"
             "只输出 JSON，格式：{\"pick\": 0, \"why\": \"简短理由\"}。不要输出额外文字。"
         )},
         {"role": "user", "content": (
@@ -518,7 +643,7 @@ def run_pick(spec, tid, policy):
         browser, context, page = connect(p)
         goto_page(page, spec, policy)
         state = read_state(page, spec)
-        cands = build_candidates(state, spec, policy)
+        cands = build_candidates(state, spec, policy, page)
         pick = ask_model(state, cands, spec)
         emit({"task": tid, "mode": "pick", "pick": pick.get("pick"), "why": pick.get("why"),
               "candidates": cands, "state": state})
@@ -535,6 +660,10 @@ def run_act(spec, tid, result_path, policy):
     expect = spec.get("expect", "")
     max_steps = int(spec.get("max_steps", 6))
     is_url = bool(spec.get("url"))
+    oracle_mode = spec.get("oracle", "structure") if is_url else "exact"
+    page1_first = None
+    page1_count = 0
+    picked_log = None
     events = []
     shots = []
     status, reason, got = None, "", None
@@ -565,19 +694,22 @@ def run_act(spec, tid, result_path, policy):
         if status is None:
             for step in range(1, max_steps + 1):
                 state = read_state(page, spec)
-                cands = build_candidates(state, spec, policy)
+                cands = build_candidates(state, spec, policy, page)
                 pick_info = ask_model(state, cands, spec)
                 pick = pick_info["pick"]
                 ev = {"step": step, "state": state, "candidates": cands, "pick": pick_info}
                 events.append(ev)
                 if pick == 0:
                     status = "FAIL"
+                    picked_log = {"step": step, "pick": 0, "label": "(无可用候选)", "role": None}
                     if is_url:
                         titles = state.get("result_titles") or []
                         got = "\n".join(titles)
                         reason = (f"model picked 0: {pick_info.get('why', '')}; "
                                   f"page_loaded={meta.get('page_loaded')} "
                                   f"title={state.get('title', '')!r} results={len(titles)}")
+                        if oracle_mode == "pagination":
+                            reason = "无可用候选: " + reason
                     else:
                         reason = "model picked 0: " + pick_info.get("why", "")
                         got = state.get("out_text")
@@ -599,6 +731,9 @@ def run_act(spec, tid, result_path, policy):
                         page.wait_for_timeout(300)
                     # 每个动作之后复查所有页面 URL（含 _blank 新开页）；越界当场关闭/拒绝
                     check_context_urls(context, policy, page)
+                    if is_url and oracle_mode == "pagination" and action["kind"] == "click":
+                        ev["pagination_wait"] = wait_for_pagination_change(page, spec, page1_first)
+                        check_context_urls(context, policy, page)
                     state_after = read_state(page, spec)
                 except PolicyRefused as e:
                     status = "REFUSED"
@@ -621,6 +756,58 @@ def run_act(spec, tid, result_path, policy):
                 final_title = state_after.get("title", final_title)
                 if is_url:
                     got = "\n".join(state_after.get("result_titles") or [])
+                    if oracle_mode == "pagination":
+                        if action["kind"] == "type":
+                            titles0 = state_after.get("result_titles") or []
+                            if page1_first is None and titles0:
+                                page1_first = titles0[0]
+                                page1_count = len(titles0)
+                                ev["first_page"] = {"first": page1_first, "count": page1_count}
+                                log(f"[page1] first={page1_first[:50]!r} count={page1_count}")
+                            continue
+                        if action["kind"] == "click":
+                            titles = state_after.get("result_titles") or []
+                            got = "\n".join(titles)
+                            picked_log = {"step": step, "pick": pick, "label": action.get("label"),
+                                          "role": action.get("role"), "sel": action.get("sel")}
+                            min_results = int(spec.get("min_results", 5))
+                            page_title = state_after.get("title", "")
+                            next_labels = ("分页:下一页", "分页:2")
+                            if not meta.get("page_loaded") or not page_title.strip():
+                                status = "UNVERIFIABLE"
+                                reason = f"page not loaded after action: title={page_title!r}"
+                            elif action.get("role") != "pager":
+                                status = "FAIL"
+                                reason = (f"picked non-pager candidate: pick={pick} "
+                                          f"role={action.get('role')!r} label={action.get('label')!r}")
+                            elif action.get("label") not in next_labels:
+                                status = "FAIL"
+                                reason = (f"picked pager but not next page: pick={pick} "
+                                          f"label={action.get('label')!r}")
+                            elif not page1_first:
+                                status = "FAIL"
+                                reason = "page1 baseline first title missing"
+                            elif not titles or titles[0] == page1_first:
+                                status = "FAIL"
+                                reason = (f"first result did not change: page1={page1_first!r} "
+                                          f"now={titles[:1]!r}; li.b_algo h2={len(titles)}")
+                            elif len(titles) < min_results:
+                                status = "FAIL"
+                                reason = (f"results insufficient: li.b_algo h2 got {len(titles)}, "
+                                          f"need >= {min_results}; page title={page_title!r}")
+                            else:
+                                status = "PASS"
+                                reason = (f"pagination matched: pick={pick} label={action.get('label')!r}; "
+                                          f"page1_first={page1_first!r} -> page2_first={titles[0]!r}; "
+                                          f"li.b_algo h2={len(titles)} (>= {min_results})")
+                            ev["oracle"] = {"page1_first": page1_first,
+                                            "page2_first": titles[0] if titles else "",
+                                            "titles": titles, "min_results": min_results,
+                                            "picked_label": action.get("label")}
+                            break
+                        status = "FAIL"
+                        reason = f"unexpected action kind {action['kind']!r} for pagination"
+                        break
                     if action["kind"] == "read":
                         titles = done.get("titles") or state_after.get("result_titles") or []
                         got = "\n".join(titles)
@@ -677,7 +864,8 @@ def run_act(spec, tid, result_path, policy):
             log(f"[act] after screenshot failed: {e}")
         res = {"task": tid, "mode": "web_act", "status": status, "reason": reason,
                "expect": expect, "got": got, "steps": len(events), "events": events,
-               "screenshots": shots, "model": spec.get("model", DEFAULT_MODEL), "ts": now_iso()}
+               "screenshots": shots, "model": spec.get("model", DEFAULT_MODEL), "ts": now_iso(),
+               "picked": picked_log}
         if is_url:
             res.update({
                 "page_loaded": meta.get("page_loaded"),
@@ -685,6 +873,8 @@ def run_act(spec, tid, result_path, policy):
                 "http_status": meta.get("http_status"),
                 "final_url": meta.get("final_url"),
                 "titles": (got or "").splitlines() if got else [],
+                "page1_first": page1_first,
+                "page1_count": page1_count,
             })
         if status == "REFUSED":
             res["blocked_url"] = blocked_url
@@ -694,7 +884,7 @@ def run_act(spec, tid, result_path, policy):
                    "reason": reason, "blocked_url": blocked_url, "steps": len(events), "result": rp}
         else:
             out = {"task": tid, "mode": "web_act", "status": status, "got": got, "expect": expect,
-                   "reason": reason, "steps": len(events), "result": rp}
+                   "reason": reason, "steps": len(events), "result": rp, "picked": picked_log}
             if is_url:
                 out.update({"page_loaded": meta.get("page_loaded"), "page_title": final_title,
                             "titles": res["titles"]})

@@ -21,7 +21,7 @@
 | `agent\cdp_agent.py` | 本地网页执行层：Playwright（连接 9223 端口的专用 Edge，profile=`D:\调度器\edge_profile`）+ Ollama `qwen2.5:14b-instruct`；子命令 `--doctor / --read / --pick / --act`；模型只回候选编号 `{"pick":N,"why":"..."}`，执行动作由程序按白名单 `nav/type/click/wait/read` 构造；详情写 `done\<id>.result.json`，截图写 `sandbox\web\`。 |
 | `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑 12 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
-| `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2/p2_wrong/p2_no_go/p3/p3_wrong/p4_leak` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡（正反例）、真实站点（必应）结构判据正反例、点击外链越界拦截卡。 |
+| `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2/p2_wrong/p2_no_go/p3/p3_wrong/p4_leak/p5/p5_no_pager` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡（正反例）、真实站点（必应）结构判据正反例、点击外链越界拦截卡、真实 DOM 翻页正反例。 |
 | `gen_tasks.py` | 批量真活生成器：扫 `D:\索引\data\outbox\*.md`，为每个文件生成一张 `line_count` 卡到 `inbox\tNNN.json`；`inbox` 非空时拒绝覆盖。 |
 | `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`（仅本地生成，已加入 `.gitignore`）；数据行 = 总行数 − 1（表头）。 |
 | `watch.log` / `selftest_last_run.txt` | 自动执行日志 / 最近一次全验表（仅本地生成，已加入 `.gitignore`）。 |
@@ -106,8 +106,8 @@ echo exit=$LASTEXITCODE
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`。
-- `run_task.py` SHA256：`12DA55C5511EBF89547ED0B50E8A98D5B2B91A843A7735916CAC837CA03256FD`。
-- `agent\cdp_agent.py` SHA256：`BD14D99BD7360B6B4993EC115350A6EDFA79E2B985EF2E542540FDE11A57AF3A`。
+- `run_task.py` SHA256：`C3A45E98DDD6DEF9EC0F0F67CBC05FCA53588D67B9F03BB4C0207BAB0995EA88`。
+- `agent\cdp_agent.py` SHA256：`5641DEC1E913A4357C5C9BCA9BEA363E0CF3DCEBA64B883441FFB2EB791C2B51`。
 - `policy.json` SHA256：`A844641AAF80856A9ED4BCBD1E45F26662B010012A6AA0396328F112D252F5A2`。
 - `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
 - `selftest.py` SHA256：`93B1D149186D2EF0D7AC51DA3D7ABB6C3AD0B12934BEA2303766C338D0208B04`。
@@ -195,6 +195,22 @@ echo exit=$LASTEXITCODE
   - 回归：`p1.json` PASS/0、`p2.json` PASS/0、`p2_wrong.json` FAIL/2（`hello-ui-1` vs `hello-ui-2`）、`p2_no_go.json` FAIL/2（`model picked 0: 没有可用的动作`）；`python selftest.py` → **12 PASS / 0 FAIL / exit=0**。
 - 注：必应实测无空格 `本地模型操作网页` 返回 8 条 `li.b_algo h2`；结果相关性不纳入判据。
 - 旧 `ui_type` 未提交改动与 `tasks\ui1.json` 已用 `git stash push -u` 存到 `stash@{0}`，工作树不再混杂两份 `run_task.py`。
+
+### 翻页卡：模型在 9 个候选里选分页（2026-12-25 第三轮）
+
+按 TRAE 第三轮要求：翻页必须由模型在混入干扰项的候选里挑，不许脚本写死；其它（多站点、截图感知、PaperSpace 展示）本轮不做。
+
+- `agent\cdp_agent.py` 新增 `oracle: "pagination"`：
+  - `dom_mixed_candidates(page, spec)` 从真实 DOM 生成 `click` 候选并混入干扰项：分页链接（`分页:2` / `分页:3` / `分页:下一页`，优先取 `aria-label/title`，因“下一页”链接 `innerText` 为空）、结果链接（`结果:<标题前20字>`）、侧栏链接（`侧栏:<文本前20字>`）；按 `结果/分页/侧栏` 交错顺序排列并重新编号 `[data-ps-cand="N"]`，使 `pick=N` 与候选号一致。`drop_roles: ["pager"]` 可把分页候选整类删掉做反证。
+  - 模型只选编号；程序执行 `click`；动作后照走 `check_context_urls()` 与 `wait_for_pagination_change()`（轮询首条标题变化且 `li.b_algo h2 >= min_results`，不依赖 URL）。
+  - 判据：picked 候选 `role=="pager"` 且标签为 `分页:下一页`/`分页:2`（下一页）、第二页首条 `li.b_algo h2` 文本 != 第一页首条、第二页 `li.b_algo` 条数 ≥ `min_results`（5）；`picked` 与 `page1_first`/`page1_count` 写入 `done\<id>.result.json`；`pick=0` 时原因加 `无可用候选`。
+- `run_task.py`：`oracle` 增加 `pagination`（仅 `status=="PASS"` 且 exit=0 判 PASS）；stdout 打印 `选中候选: pick=N label=... role=...`；`ledger.csv` 的 mcp 列记 `pick=N label=...; reason`。
+- `tasks\p5.json`：`check=web_act`、`oracle=pagination`、`goal="把搜索结果翻到下一页"`，先搜 `本地模型操作网页`，再由模型从 9 个候选（3 个分页 + 3 个结果 + 3 个侧栏）里挑。
+- `tasks\p5_no_pager.json`：同页搜索，但 `drop_roles=["pager"]` 删掉分页候选，只剩 6 个结果/侧栏干扰项；模型必须 `pick=0`、exit=2，原因写明 `无可用候选`。
+- 实测（2026-12-25 09:30 左右）：
+  - `python run_task.py tasks\p5.json` → **PASS / exit=0**，6.35s；9 个候选原文：`1.结果:【本地AI大模型部署+可视化界面图文教程(result) | 2.分页:2(pager) | 3.侧栏:CSDN 【本地AI大模型部署+可视化界(side) | 4.结果:无需 OpenWebUI！Edge或Ch(result) | 5.分页:3(pager) | 6.结果:一招教你免费将DeepSeek、Qwen(result) | 7.分页:下一页(pager) | 8.侧栏:本地ai大模型(side) | 9.侧栏:本地ai大模型部署(side)`；模型 `pick=7 why='翻到下一页'`，点击 `[data-ps-cand="7"]`；第一页首条 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...`（8 条）→ 第二页首条 `LM Studio - 本地大模型工具｜官网入口与下载`（9 条 ≥5）；台账 mcp：`pick=7 label=分页:下一页; pagination matched: ...`。
+  - `python run_task.py tasks\p5_no_pager.json` → **FAIL / exit=2**，5.23s；6 个候选：`1.结果:... | 2.侧栏:... | 3.结果:... | 4.结果:... | 5.侧栏:... | 6.侧栏:...`；模型 `pick=0 why='候选动作中没有分页入口'`；原因 `无可用候选: model picked 0: 候选动作中没有分页入口; page_loaded=True title='本地模型操作网页 - 搜索' results=8`；台账 mcp：`pick=0 label=(无可用候选); 无可用候选: ...`。
+  - 回归：`p1` PASS/0、`p2` PASS/0、`p2_wrong` FAIL/2、`p2_no_go` FAIL/2、`p3` PASS/0、`p3_wrong` FAIL/2（页面标题不符）、`p4_leak` REFUSED/3（blog.csdn.net）；`selftest.py` 12 PASS / 0 FAIL / exit=0。PaperSpace 一行未改。
 
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 

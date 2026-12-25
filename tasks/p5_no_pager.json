@@ -1,0 +1,16 @@
+{
+  "id": "web-act-bing-no-pager",
+  "url": "https://cn.bing.com/",
+  "check": "web_act",
+  "oracle": "pagination",
+  "input_sel": "#sb_form_q",
+  "input": "本地模型操作网页",
+  "press_enter": true,
+  "result_sel": "#b_results > li.b_algo h2",
+  "min_results": 5,
+  "timeout_s": 8,
+  "max_steps": 3,
+  "drop_roles": ["pager"],
+  "goal": "把搜索结果翻到下一页",
+  "task": "先在必应搜索框输入“本地模型操作网页”并回车；等搜索结果出来后，把搜索结果翻到下一页。只点分页入口（下一页或页码），不要点搜索结果链接或侧栏链接。"
+}

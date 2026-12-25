@@ -111,3 +111,18 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - `python run_task.py tasks\p4_leak.json` → REFUSED / exit=3（6.81s）；`blocked_url=https://blog.csdn.net/2301_77485708/article/details/148509586`；原因 `REFUSED: post-action URL https://blog.csdn.net/2301_77485708/article/details/148509586 blocked (REFUSED: domain blog.csdn.net not in allow_domains ['cn.bing.com'])`；越界新开页已关闭（context 只剩 cn.bing.com 与 edge:// 内部页），台账最近行含被拦域名和 `REFUSED`。
 - 回归：`p1.json` PASS/0、`p2.json` PASS/0、`p2_wrong.json` FAIL/2（oracle mismatch: got 'hello-ui-1', expected 'hello-ui-2'）、`p2_no_go.json` FAIL/2（`model picked 0: 没有可用的动作`）；`python selftest.py` → 12 PASS / 0 FAIL / exit=0。
 - PaperSpace 本轮继续一行未改；`tasks\ui1.json` 仍在 `stash@{0}`。
+
+## 2026-12-25 第三轮：真实 DOM 翻页（p5 / p5_no_pager）
+
+**TRAE 复核意见**：2305d74 证据链硬；下一步只做翻页（多站点白名单是把同一条路再走一遍、页面截图感知判据不靠它、PaperSpace 展示层会互相拖）。翻页必须由模型挑、不许脚本写死：候选由程序从 DOM 生成，必须混入干扰项（几条结果链接、侧栏链接、页码一起给），每个候选带文本标签；判据不依赖 URL（必应可能 AJAX）：① 第二页首条 `li.b_algo h2` 文本 != 第一页首条；② 第二页 `li.b_algo` 条数 ≥5；③ 台账 mcp 记下 `pick=N` 和候选标签。反证 `p5_no_pager` 删掉分页候选，模型必须 `pick=0`、exit=2、原因写 `无可用候选`。
+
+**决定与实现**：
+- `agent\cdp_agent.py` 新增 `dom_mixed_candidates()`：从真实 DOM 收集分页链接（`#b_results .b_pag a`，跳过当前页 `sb_pagS`/无 href；文本为空时取 `aria-label/title`，实测“下一页”链接 `innerText` 为空、`aria-label=下一页`）、前 3 条结果链接（`#b_results > li.b_algo h2 a`）、前 3 条侧栏链接（`#b_context a, #b_results > li.b_ans a, aside a`）；标签分别 `分页:`/`结果:`/`侧栏:` + 文本前 12/20 字；按 `结果/分页/侧栏` 交错排列，重编号 `[data-ps-cand="N"]` 使 `pick=N` 对应候选 N；`drop_roles: ["pager"]` 整类删掉分页项做反证。
+- `oracle: "pagination"`：第一次 `type` 后记录第一页首条标题/条数；模型从混合候选里选 `click`，执行后照走 `check_context_urls()` 与 `wait_for_pagination_change()`（轮询首条标题变化且条数 ≥ `min_results`，不依赖 URL）；判据为 picked `role=="pager"` 且 label 为 `分页:下一页`/`分页:2`、第二页首条 != 第一页首条、第二页条数 ≥5。`pick=0` 时在原因前加 `无可用候选`；`picked`、`page1_first`、`page1_count` 写入 `done\<id>.result.json`。
+- `ask_model` 支持 `goal` 并在系统提示里明确：候选为空或没有能推进目标的动作（如目标翻页但无分页项）必须 `pick=0`，不能用搜索结果/侧栏凑数。`run_task.py` 的 oracle 列表加 `pagination`，stdout 打 `选中候选: pick=N label=... role=...`，台账 mcp 列记 `pick=N label=...; reason`。
+- `tasks\p5.json`：`check=web_act`、`oracle=pagination`、`goal="把搜索结果翻到下一页"`，搜 `本地模型操作网页`；`tasks\p5_no_pager.json`：同页但 `drop_roles=["pager"]`。
+
+**验收（2026-12-25 09:30 左右）**：
+- `python run_task.py tasks\p5.json` → PASS / exit=0（6.35s）；9 个候选原文：`1.结果:【本地AI大模型部署+可视化界面图文教程(result) | 2.分页:2(pager) | 3.侧栏:CSDN 【本地AI大模型部署+可视化界(side) | 4.结果:无需 OpenWebUI！Edge或Ch(result) | 5.分页:3(pager) | 6.结果:一招教你免费将DeepSeek、Qwen(result) | 7.分页:下一页(pager) | 8.侧栏:本地ai大模型(side) | 9.侧栏:本地ai大模型部署(side)`；模型 `pick=7 why='翻到下一页'`，执行 `[data-ps-cand="7"]`；第一页首条 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...`（8 条）→ 第二页首条 `LM Studio - 本地大模型工具｜官网入口与下载`（9 条 ≥5）；台账 mcp：`pick=7 label=分页:下一页; pagination matched: ...`。
+- `python run_task.py tasks\p5_no_pager.json` → FAIL / exit=2（5.23s）；候选 6 个（结果/侧栏交错，无分页）；模型 `pick=0 why='候选动作中没有分页入口'`；原因 `无可用候选: model picked 0: 候选动作中没有分页入口; page_loaded=True title='本地模型操作网页 - 搜索' results=8`；台账 mcp：`pick=0 label=(无可用候选); ...`。
+- 回归：p1 PASS/0、p2 PASS/0、p2_wrong FAIL/2、p2_no_go FAIL/2、p3 PASS/0、p3_wrong FAIL/2（页面标题不符）、p4_leak REFUSED/3（blog.csdn.net）；selftest 12 PASS / 0 FAIL / exit=0。PaperSpace 一行未改。
