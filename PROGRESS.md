@@ -7,19 +7,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- 代码 HEAD（排除自动进度提交）：`129fc526a8ae` feat(probes): add env guard before model call, unified action/judge contract, rerun B 20/20
-- origin/main 最新非进度提交：`129fc526a8ae`
+- 代码 HEAD（排除自动进度提交）：`3856af3db8a9` docs: add discussion brief for TRAE and TapTap AI with playwright-mcp A/B results
+- origin/main 最新非进度提交：`3856af3db8a9`
 - 代码提交领先/落后：ahead 0 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
+- `3856af3` docs: add discussion brief for TRAE and TapTap AI with playwright-mcp A/B results
+- `1a54ebd` experiment(web): A/B playwright-mcp backend vs cdp on B pager probe (10+10)
 - `129fc52` feat(probes): add env guard before model call, unified action/judge contract, rerun B 20/20
 - `fd9da26` feat(probes): split failure codes, add evidence/contract guards and prune UIA candidates
 - `909f20f` docs: remove stale MCP auth and selftest count statements
-- `8e03349` feat(security): add MCP bearer auth and three-layer local model probes
-- `dc1ecc9` fix(progress): treat write-equal-to-HEAD as no-op instead of commit failure
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -38,10 +38,10 @@
 
 ## 6. Runner 汇总（runner_last_run.log）
 
-- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 22:35:13
+- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 23:33:39
 
 ## 7. Watcher 状态
 
 - watch.pid=24744，alive=True，inbox 待处理=0 个
-- 最近事件：`selftest_223458.json` exit=0
+- 最近事件：`selftest_233325.json` exit=0
 
