@@ -7,19 +7,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- 代码 HEAD（排除自动进度提交）：`99993dd71316` fix(progress): exclude progress commits from snapshot to prevent self-trigger loop
-- origin/main 最新非进度提交：`99993dd71316`
+- 代码 HEAD（排除自动进度提交）：`dc1ecc9b47af` fix(progress): treat write-equal-to-HEAD as no-op instead of commit failure
+- origin/main 最新非进度提交：`dc1ecc9b47af`
 - 代码提交领先/落后：ahead 0 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
+- `dc1ecc9` fix(progress): treat write-equal-to-HEAD as no-op instead of commit failure
 - `99993dd` fix(progress): exclude progress commits from snapshot to prevent self-trigger loop
 - `847ce05` feat(progress): add auto progress snapshot sync with guarded commit/push
 - `37673f3` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
 - `742e7be` fix(p0-1b): classify empty result slots as unverifiable and verify refusals
-- `c0f7b2d` feat(p0-1): move web verdict from cdp_agent to run_task
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -38,10 +38,10 @@
 
 ## 6. Runner 汇总（runner_last_run.log）
 
-- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 20:48:08
+- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 20:49:29
 
 ## 7. Watcher 状态
 
 - watch.pid=24744，alive=True，inbox 待处理=0 个
-- 最近事件：`selftest_204753.json` exit=0
+- 最近事件：`selftest_204913.json` exit=0
 
