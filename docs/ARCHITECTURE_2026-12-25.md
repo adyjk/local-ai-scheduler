@@ -132,3 +132,12 @@
 - 历史基线（`ledger.csv` 排除 selftest 命名行，791 条）：PASS 518 / FAIL 108 / REFUSED 104 / UNVERIFIABLE 61，成功率 65.49%，处理成功率 82.75%；旧台账无 source/失败码/耗时/假绿，结构化基线从下一次真实 watch 任务开始累积。
 - 接入：`watch.py` 子进程注入 `SCHEDULER_SOURCE=watch`（已重启，PID 24744）；`selftest.py` 注入 `SCHEDULER_SOURCE=selftest`，新增 ⑬ 坏卡、⑭ 失败码+metrics+baseline 两条判据。实跑 **14 PASS / 0 FAIL / exit=0**。
 - 文档：`docs/TASK_CARD_AND_BASELINE_2026-12-25.md`（字段表、失败码表、事件字段、指标口径、历史基线）。
+
+## 8. P0-1 判定权收回（2026-12-25 17:17）
+
+- 动机：旧 `run_task.py` 对网页卡直接采信 `cdp_agent` 返回的 `status == "PASS"`，同时把同一个 `status` 写成 `claimed`，导致 `claimed=PASS` 必然 `ok=True`，自证与 `false_green` 同时失效。这是上一轮评审列的第一硬伤。
+- 执行层 `agent\cdp_agent.py`：只回事实，`exec_status` 仅取 `OK / REFUSED / UNVERIFIABLE`；`stop_reason` 记录 `structure_read / pagination_clicked / exact_clicked / model_pick_zero / model_pick_bad / max_steps / unexpected_action`；返回 `page_loaded/page_title/titles/got/picked/page1_first/...`。不再输出 PASS/FAIL，不再写 `out`。
+- 判定层 `web_verdict.py`：`judge_web_facts(spec, flag, data)` 只消费任务卡 + 事实，复算 `exact/structure/pagination`；识别旧协议/伪造负载里的自报 `status`，事实不符却自报 PASS → `FAIL + false_green=true`。
+- `run_task.py`：`run_web_check()` 统一调用判定器，agent 退出码只表示执行完成/被拒/取证缺失；`write_web_out()` 仅在 PASS 后原子写 `out` 并读回；新增 `--judge-web <spec> <payload>` 离线反证入口。
+- `selftest.py`：新增 ⑮（4 个用例），实跑 **15 PASS / 0 FAIL / exit=0**；真跑 `p2/p5/p6` PASS、`p3` 因线上结果数不足 FAIL、`p4_leak` REFUSED。
+- 下一棒（未做）：P0-2 卡分型 + 基线重定口径（排除 selftest 子任务、反例卡分组）、P0-3 验收器外置 + hash 锁。

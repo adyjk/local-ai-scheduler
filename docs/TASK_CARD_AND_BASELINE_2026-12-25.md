@@ -56,7 +56,7 @@
 - 事件 schema `baseline.event.v1` 字段：
   `ts, task, file, check, verdict, failure_code, layer, retryable, duration_ms, attempt, retry_count, source, executor, claimed, false_green, manual_takeover, card_sha256, truth, detail`。
 - `source`：`watch` / `selftest` / `cli`（由 `watch.py`、`selftest.py` 通过 `SCHEDULER_SOURCE` 环境变量注入）；默认统计排除 `selftest` 和 `task` 以 `selftest` 开头的样本。
-- `claimed` / `false_green`：网页子任务会把 `cdp_agent` 自报 `status` 写进 `claimed`；若自报 PASS 而 `run_task` 最终非 PASS，则 `false_green=true`。其余纯本地检查没有“执行器自报”层，这两个字段为 `null`，基线条目显示 `n/a`，不伪造 0。
+- `claimed` / `false_green`：**P0-1 后 `cdp_agent` 只回事实、不再返回 `status`**，正常网页任务 `claimed=null / false_green=null`。只有旧协议或反证负载仍带 `status=PASS` 时，`claimed` 才非空；若其自报 PASS 而 `run_task` 独立判定非 PASS，则 `false_green=true`（仅作反证/回归指标，不代表新执行器会自报）。其余纯本地检查这两个字段为 `null`，基线条目显示 `n/a`，不伪造 0。
 - `retry_count` / `attempt`：预留由调度器在重试时通过 `SCHEDULER_RETRY_COUNT` / `SCHEDULER_ATTEMPT` 注入，当前单次执行固定 0 / 1。
 - `manual_takeover`：可用 `SCHEDULER_MANUAL_TAKEOVER=1` 标记；当前默认 false。
 - `metrics.jsonl` 已加入 `.gitignore`（与 `ledger.csv` 一样属运行台账，不入库）。
@@ -83,8 +83,16 @@ python D:\调度器\baseline.py --json   # 机器可读（--all 包含 selftest�
 
 说明：旧 `ledger.csv` 没有 source 字段，selftest 调用的真实任务卡（如 `a.json`/`b.json`）也计入上述 791 行；且历史行无失败码/耗时/假绿样本，不能反推这些指标。加固后统一以 `metrics.jsonl`（默认排除 selftest）为准。当前重新装上的埋点事件只有 selftest 调用（结构化基线默认样本数 0），下一次真实 `watch` 任务起开始累积。
 
-## 5. 本轮验收
+## 5. P0-1 判定权收回（2026-12-25 17:17）
 
-- `selftest.py` 新增 ⑬、⑭：坏卡（未知字段）→ `CARD_INVALID` / `UNVERIFIABLE` / 退出 3；缺文件卡 → `TARGET_NOT_FOUND`，`metrics.jsonl` 事件字段齐全且 `baseline.py --json` 可读。
-- 2026-12-25 16:39 本地实跑：**14 条判据，14 PASS，0 FAIL，exit=0**；输出另存 `selftest_last_run.txt`。
+- 新增 `web_verdict.py`：纯判定器，只消费任务卡 + agent 事实；`structure`（兼容 `titles`）校验 `expect_title`、结果数 ≥ `min_results`、每条标题长度 > `min_title_len`；`pagination` 校验 `picked.role=="pager"`、`picked.label in ("分页:下一页","分页:2")`、第二页 `page1_first` 变化、第二页标题数与长度；`exact` 校验 `hint==expect`；`stop_reason` 为 `model_pick_zero/model_pick_bad/max_steps/unexpected_action` 时直接 FAIL。
+- `agent\cdp_agent.py`：`run_read` 只回 `exec_status=OK` + `hint`；`run_act` 只回 `exec_status`（`OK/REFUSED/UNVERIFIABLE`）、`stop_reason`、`got/titles/page_title/picked/page1_first/...`，不再输出 `status=PASS/FAIL`，不再写 `out`。`returncode` 仅表示执行完成/被拒/取证缺失。
+- `run_task.py`：网页卡启动 agent 后解析事实，统一调用 `judge_web_facts`；PASS 后才由 `write_web_out` 原子写 `out` 并读回；`--judge-web <spec> <payload>` 作为反证入口，只跑判定器、不碰浏览器/不写台账。
+- `selftest.py`：新增 ⑮ 含 4 个用例（structure/pagination 各一组“事实不符却自报 PASS”反证 + 正例对照），反证必须 `FAIL + VERIFY_FAIL + 假绿=true`，正例必须 `PASS + 无自报`。
+- 真跑验证：`p2.json` PASS；`p3.json` 因必应实测 4 条 < `min_results=5` 判 FAIL（`VERIFY_FAIL`），链路正常；`p4_leak.json` REFUSED（`DOMAIN_DENIED`, exit=3）；`p5.json` PASS；`p6.json` PASS 且 `sandbox\bing_p2.json` 由 `run_task` 写入并读回 count=9。
+
+## 6. 本轮验收
+
+- `selftest.py` 含 ⑬ 坏卡（未知字段）→ `CARD_INVALID` / `UNVERIFIABLE` / 退出 3；⑭ 缺文件卡 → `TARGET_NOT_FOUND`，`metrics.jsonl` 事件字段齐全且 `baseline.py --json` 可读；⑮ P0-1 判定权收回反证。
+- 2026-12-25 17:17 本地实跑：**15 条判据，15 PASS，0 FAIL，exit=0**；输出另存 `selftest_last_run.txt`。
 - `watch.py` 已重启加载 `SCHEDULER_SOURCE=watch`（新 PID 写入 `watch.pid`）。

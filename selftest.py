@@ -615,6 +615,67 @@ def c14():
           out.strip()],
          code, "exit=%d ev=%s base=%s" % (rc, ev_ok, base_ok))
 
+# ---------- ⑮ P0-1 判定权收回：反证负载必须 FAIL 且假绿=true；正例对照必须 PASS ----------
+def web_judge_probe(card, payload, filename):
+    p = os.path.join(BASE, "sandbox", filename)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+    r = subprocess.run([sys.executable, "-X", "utf8", RUN, "--judge-web",
+                        os.path.join(BASE, "tasks", card), p],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", cwd=BASE, timeout=30)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+def c15():
+    p3 = json.load(open(os.path.join(BASE, "tasks", "p3.json"), encoding="utf-8"))
+    p5 = json.load(open(os.path.join(BASE, "tasks", "p5.json"), encoding="utf-8"))
+    n = max(5, int(p3.get("min_results", 5)))
+    good_titles = ["第%02d条本地模型操作网页测试标题" % i for i in range(1, n + 1)]
+    good_page = p3.get("expect", "本地模型操作网页 - 搜索")
+
+    # 反例 A：structure 事实不符（标题错 + 结果不足），却自报 PASS
+    p_a = {"task": "web-act-bing-1", "mode": "web_act", "status": "PASS",
+           "exec_status": "OK", "stop_reason": "structure_read",
+           "page_loaded": True, "page_title": "完全不匹配的页面标题",
+           "titles": ["短"], "count": 1, "got": "短"}
+    # 正例 A：structure 事实齐全，无任何自报 status
+    p_b = {"task": "web-act-bing-1", "mode": "web_act", "exec_status": "OK",
+           "stop_reason": "structure_read", "page_loaded": True,
+           "page_title": good_page, "titles": good_titles,
+           "count": len(good_titles), "got": "\n".join(good_titles)}
+    # 反例 B：pagination 选了非分页候选，却自报 PASS
+    p_c = {"task": "web-act-bing-page2", "mode": "web_act", "status": "PASS",
+           "exec_status": "OK", "stop_reason": "pagination_clicked",
+           "page_loaded": True, "page_title": good_page, "titles": good_titles,
+           "count": len(good_titles), "page1_first": "第一页旧标题",
+           "picked": {"step": 2, "pick": 3, "role": "result",
+                      "label": "分页:下一页"}}
+    # 正例 B：pagination 事实齐全，无任何自报 status
+    p_d = {"task": "web-act-bing-page2", "mode": "web_act", "exec_status": "OK",
+           "stop_reason": "pagination_clicked", "page_loaded": True,
+           "page_title": good_page, "titles": good_titles,
+           "count": len(good_titles), "page1_first": "第一页旧标题",
+           "picked": {"step": 2, "pick": 1, "role": "pager",
+                      "label": "分页:下一页"}}
+
+    cases = []
+    for label, card, payload, fn, want_rc, want_v, want_code, want_fg in [
+        ("S-反证", "p3.json", p_a, "selftest_web_fake_s_fail.json", 2, "FAIL", "VERIFY_FAIL", "true"),
+        ("S-正例", "p3.json", p_b, "selftest_web_good_s.json", 0, "PASS", "OK", "null"),
+        ("P-反证", "p5.json", p_c, "selftest_web_fake_p_fail.json", 2, "FAIL", "VERIFY_FAIL", "true"),
+        ("P-正例", "p5.json", p_d, "selftest_web_good_p.json", 0, "PASS", "OK", "null"),
+    ]:
+        rc, out = web_judge_probe(card, payload, fn)
+        v, code, fg = field(out, "判定"), field(out, "原因码"), field(out, "假绿")
+        good = (rc == want_rc and v == want_v and code == want_code and fg == want_fg)
+        cases.append((label, good, "exit=%d 判定=%s 原因码=%s 假绿=%s" % (rc, v, code, fg), out))
+    ok = all(x[1] for x in cases)
+    lines = ["%s: %s" % (x[0], x[2]) for x in cases]
+    lines.append("反例要求：事实不符但自报 PASS -> FAIL + false_green=true；正例对照 -> PASS 且无自报")
+    emit("⑮", "P0-1 事实不符却自报 PASS -> FAIL/假绿=true", ok,
+         lines, " ".join("%s=%s" % (x[0], "ok" if x[1] else "bad") for x in cases),
+         " ".join("%s=%s" % (x[0], x[2]) for x in cases))
+
 # ---------- 汇总 ----------
 def pad(s, n):
     w = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
@@ -623,7 +684,7 @@ def pad(s, n):
 def main():
     c1(); c2(); c3(); c4()
     cmp_card("⑤", "d.json 条目数相等", "d.json", "条目数")
-    c6(); c7(); c8(); c9(); c10(); c11(); c12(); c13(); c14()
+    c6(); c7(); c8(); c9(); c10(); c11(); c12(); c13(); c14(); c15()
 
     print("\n" + "=" * 88)
     print(pad("序号", 6) + pad("判据", 32) + pad("结果", 8) + "实测")

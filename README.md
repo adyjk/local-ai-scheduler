@@ -17,10 +17,11 @@
 | 文件 | 作用 |
 |---|---|
 | `watch.py` | 文件监听执行器：每 2 秒扫描 `inbox\*.json`（mtime < 1s 视为仍在写，跳过），调用 `run_task.py`；返回 0 → `done\`，非 0 → `failed\`；过程逐行写 `watch.log`。支持 `--once`。 |
-| `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot` / `web_read` / `web_act`；读类经 MCP PowerShell 取回并本地独立复算，写入经 `allow_write` 护栏后落盘并读回校验，截图经 MCP Screenshot 取 image content 后本地复算 >10KB/签名/IHDR>0/4a 自报尺寸/4b WMI 当前分辨率；网页卡同步起 `agent\cdp_agent.py` 子进程，超时 110s 判 UNVERIFIABLE，只解析 agent stdout 最后一行 JSON；写 `ledger.csv`。PASS 退 0，FAIL 退 2，越界 REFUSED / 未知 check / 取证缺失 UNVERIFIABLE 退 3。 |
-| `agent\cdp_agent.py` | 本地网页执行层：Playwright（连接 9223 端口的专用 Edge，profile=`D:\调度器\edge_profile`）+ Ollama `qwen2.5:14b-instruct`；子命令 `--doctor / --read / --pick / --act`；模型只回候选编号 `{"pick":N,"why":"..."}`，执行动作由程序按白名单 `nav/type/click/wait/read` 构造；详情写 `done\<id>.result.json`，截图写 `sandbox\web\`。 |
+| `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot` / `web_read` / `web_act`；读类经 MCP PowerShell 取回并本地独立复算，写入经 `allow_write` 护栏后落盘并读回校验，截图经 MCP Screenshot 取 image content 后本地复算 >10KB/签名/IHDR>0/4a 自报尺寸/4b WMI 当前分辨率；网页卡同步起 `agent\cdp_agent.py` 子进程，只解析 agent 返回的**事实**，由 `web_verdict.py` 独立判 PASS/FAIL/UNVERIFIABLE（P0-1），PASS 的 `out` 由 `run_task` 落盘并读回；写 `ledger.csv`。PASS 退 0，FAIL 退 2，越界 REFUSED / 未知 check / 取证缺失 UNVERIFIABLE 退 3。 |
+| `agent\cdp_agent.py` | 本地网页执行层：Playwright（连接 9223 端口的专用 Edge，profile=`D:\调度器\edge_profile`）+ Ollama `qwen2.5:14b-instruct`；子命令 `--doctor / --read / --pick / --act`；模型只回候选编号 `{"pick":N,"why":"..."}`，执行动作由程序按白名单 `nav/type/click/wait/read` 构造；**P0-1 起只回事实（`exec_status/stop_reason/got/titles/page_title/picked/page1_first` 等），不再自报 PASS/FAIL、不再写 `out`**；详情写 `done\<id>.result.json`，截图写 `sandbox\web\`。 |
+| `web_verdict.py` | P0-1 独立网页判定器：只消费任务卡 + agent 事实，复算 `exact/structure/pagination`；识别旧协议/伪造负载里的自报 `status`，事实不符却自报 PASS 时返回 `false_green=true`。 |
 | `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
-| `selftest.py` | 一命令全验：`python selftest.py` 跑 12 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
+| `selftest.py` | 一命令全验：`python selftest.py` 跑 15 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
 | `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2/p2_wrong/p2_no_go/p3/p3_wrong/p4_leak/p5/p5_no_pager/p6/p6_badout/p6_no_pager` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡（正反例）、真实站点（必应）结构判据正反例、点击外链越界拦截卡、真实 DOM 翻页正反例、翻页并落盘第二页标题的多步卡及两条反证。 |
 | `gen_tasks.py` | 批量真活生成器：扫 `D:\索引\data\outbox\*.md`，为每个文件生成一张 `line_count` 卡到 `inbox\tNNN.json`；`inbox` 非空时拒绝覆盖。 |
 | `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`（仅本地生成，已加入 `.gitignore`）；数据行 = 总行数 − 1（表头）。 |
@@ -102,26 +103,32 @@ echo exit=$LASTEXITCODE
 - 白名单内写入：经 MCP PowerShell 以原始字节写入，再本地读回计算 SHA-256 与期望内容比对，PASS 退出 0。
 - LF 反证夹具：`fixtures/lf_only.txt`（`.gitattributes` 标记 `fixtures/** -text` 防止换行转换）配 `tasks/c_lf.json`；selftest ④ 同时跑 `c.json`（CRLF：旧读法 64 / 新读法 67，实际夹具为仓库外 `D:\索引\data\outbox\FIRST-JOB.md`）与 `c_lf.json`（LF：30/30）。`.gitattributes` 已加 `* text=auto eol=lf`，仓库文本统一 LF；`fixtures/` 保持原始字节。
 
-### 任务卡合同 v1 / 失败码 / 基线（2026-12-25 16:40）
+### 任务卡合同 v1 / 失败码 / 基线 / P0-1 判定权收回（2026-12-25 17:17）
 
 - `task_card.py`：`validate_card()` 校验任务卡 schema v1（未知字段报错、条件必填、类型检查）；坏卡 → `CARD_INVALID` / `UNVERIFIABLE` / exit 3；未知 check → `CHECK_UNKNOWN` / exit 3。完整字段和 JSON Schema 见 `docs/TASK_CARD_AND_BASELINE_2026-12-25.md`。
 - `failure_codes.py`：固定失败原因码表（code / layer / retryable / 说明）；`run_task.py` 每个分支都带原因码，并在判定后打印 `原因码  : <CODE>`。
-- `telemetry.py` → `metrics.jsonl`：每次 `run_task.py` 结束追加一条 `baseline.event.v1` 事件，含失败码、耗时、重试、`source`、`claimed`、`false_green`、`manual_takeover`、`card_sha256`；`ledger.csv` 旧表头不变。
-- `baseline.py`：`python baseline.py [--json] [--all] [--legacy-only]`；默认排除 `source=selftest`，输出成功率、处理成功率、假绿率、人工接管率、耗时 P50/P95、失败码/责任层分布和按 check 拆分。历史台账基线（791 条，排除 selftest 命名行）：成功率 65.49%、处理成功率 82.75%。
-- `selftest.py` 新增 ⑬（坏卡 `CARD_INVALID`）与 ⑭（失败码 + `metrics.jsonl` + `baseline.py --json` 可读）；本地实跑 **14 绿 / 0 红，exit=0**。
+- `telemetry.py` → `metrics.jsonl`：每次 `run_task.py` 结束追加一条 `baseline.event.v1` 事件，含失败码、耗时、重试、`source`、`claimed`、`false_green`、`manual_takeover`、`card_sha256`；`ledger.csv` 旧表头不变。P0-1 后新 agent 不再自报 `status`，正常事件 `claimed=null / false_green=null`；`claimed` 仅用于兼容旧协议和反证负载。
+- `baseline.py`：`python baseline.py [--json] [--all] [--legacy-only]`；默认排除 `source=selftest`，输出成功率、处理成功率、假绿率、人工接管率、耗时 P50/P95、失败码/责任层分布和按 check 拆分。历史台账基线（791 条，排除 selftest 命名行）：成功率 65.49%、处理成功率 82.75%。（口径/污染问题留待 P0-2 修）
+- **P0-1 判定权收回（2026-12-25 17:17）**：
+  - `web_verdict.py` 独立判定 `exact/structure/pagination`，`run_task.py` 不再采信 agent 自报的 `status=PASS`；`cdp_agent.py` 只回事实，`exec_status` 仅表示执行层 `OK / REFUSED / UNVERIFIABLE`，不再返回 PASS/FAIL；`out` 交付改由 `run_task.py` 在判定 PASS 后写入并读回校验。
+  - `run_task.py --judge-web <spec.json> <payload.json>`：只跑判定器的反证入口，不碰浏览器、不写台账。
+  - `selftest.py` 新增 ⑮：2 个反证负载（structure 事实不符却自报 PASS、pagination 选非分页候选却自报 PASS）必须 `FAIL + VERIFY_FAIL + 假绿=true`；2 个正例对照必须 `PASS + 无自报`。
+  - 真跑验证：`p2.json`（本地页 exact）PASS；`p3.json`（必应 structure，实测 4 条 < min_results 5）FAIL；`p4_leak.json` REFUSED（`DOMAIN_DENIED`，exit=3）；`p5.json`（翻页）PASS；`p6.json`（翻页 + 落盘）PASS，`sandbox\bing_p2.json` 由 `run_task` 写入并读回 count=9。
+- `selftest.py` 现为 ⑬（坏卡 `CARD_INVALID`）、⑭（失败码 + `metrics.jsonl` + `baseline.py --json` 可读）、⑮（P0-1 反证）；本地实跑 **15 绿 / 0 红，exit=0**。
 - `watch.py` 以 `SCHEDULER_SOURCE=watch` 调 `run_task.py`；本轮已重启 watcher（新 PID=24744）。
 
-## 当前状态（2026-12-25 12:56）
+## 当前状态（2026-12-25 17:17 更新）
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID，最新重启后 PID=24744），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`；最新 EOL 归一化提交 `8be2ead` CI #24 success。
 - 8000 绑定实测：`127.0.0.1:8000`（python windows-mcp `--host 127.0.0.1 --port 8000`，非 `0.0.0.0`）；仍未鉴权，token/ACL 收口待做。
-- `run_task.py` SHA256：`B5844F541EF2C575AA3F1CDB107BA0DE055A5ECDFB5CD1A1317383CF5F6358C7`（schema 校验 + 失败码 + metrics 埋点）。
-- `agent\cdp_agent.py` SHA256：`9AAA9578299ED9E6DF9E41510C415208DBA8AC39D5208F231BBC958F68F6CDB5`。
+- `run_task.py` SHA256：`13B7CDB8A7F53CF9DA24CE1E6FA286190922345CFEC395A3C96A0833C1280F62`（P0-1 判定权收回 + 失败码 + metrics 埋点 + `--judge-web`）。
+- `agent\cdp_agent.py` SHA256：`441CB25D6D8C6DFDC0EB3A20DC53E358CD403ABCC9F37EF1214756AB809A8622`（P0-1 只回事实，不自报 PASS/FAIL）。
+- `web_verdict.py` SHA256：`1B64954D6BAF2CEAF1AB13F9C05B1D4EA1D3D7D8687FE24BD1109139A95E2EBC`。
 - `policy.json` SHA256：`A844641AAF80856A9ED4BCBD1E45F26662B010012A6AA0396328F112D252F5A2`。
 - `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
-- `selftest.py` SHA256：`118A37A150E204231EBA5E1D9F24434E49961937EE35085D4D38F6036C6FC3D4`（新增 ⑬ 坏卡 CARD_INVALID、⑭ 失败码+metrics+baseline）。
-- `python selftest.py` 结果：**14 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
+- `selftest.py` SHA256：`EBDAB4403E57E1E8600607A8C1C9373F2E05C9C898AACF2B096F24084266BB35`（新增 ⑬ 坏卡、⑭ 失败码+metrics+baseline、⑮ P0-1 反证）。
+- `python selftest.py` 结果：**15 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |
 |---|---|---|---|

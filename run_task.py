@@ -3,6 +3,7 @@ from ctypes import wintypes
 from datetime import datetime
 
 from task_card import validate_card, CardError, card_sha256
+from web_verdict import judge_web_facts
 import failure_codes
 import telemetry
 
@@ -444,6 +445,45 @@ def run_screenshot(tid, path):
            info["verdict"], code=png_failure_code(info))
     sys.exit(0 if info["verdict"] == "PASS" else (2 if info["verdict"] == "FAIL" else 3))
 
+def write_web_out(out, spec, data, judge_res):
+    """P0-1：判定 PASS 后由 run_task 落盘 out，并读回校验，agent 不再写结果文件。"""
+    target = out if os.path.isabs(out) else os.path.join(BASE, out)
+    target = os.path.abspath(target)
+    titles = data.get("titles")
+    if not isinstance(titles, list):
+        titles = judge_res["truth"].splitlines() if judge_res["truth"] else []
+    titles = [str(x) for x in titles]
+    payload = {
+        "query": spec.get("input", ""),
+        "page": 2,
+        "url": data.get("final_page_url") or data.get("final_url") or "",
+        "titles": titles,
+        "count": len(titles),
+        "ts": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = target + ".part"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, target)
+        with open(target, encoding="utf-8") as f:
+            back = json.load(f)
+        if back.get("titles") != titles or int(back.get("count", -1)) != len(titles):
+            raise ValueError("out readback mismatch: count=%r titles=%r" % (
+                back.get("count"), len(back.get("titles") or [])))
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        raise
+    return target
+
 def run_web_check(tid, spec, flag, spec_path):
     """网页感知/动作卡：同步起 agent\\cdp_agent.py 子进程，只解析 stdout 最后一行 JSON。
     flag = read / act；agent 负责 CDP+Ollama，run_task 只判三态、记台账。"""
@@ -472,6 +512,29 @@ def run_web_check(tid, spec, flag, spec_path):
             print("MCP 调用: 0（路径越界，门内不接触执行层）")
             print("判定    : REFUSED")
             record(tid, path, "", "REFUSED: web path outside allow_read", "REFUSED", code="PATH_DENIED")
+            sys.exit(3)
+
+    # 写护栏：out 必须在 allow_write 内；越界时连 agent 都不启动
+    if spec.get("out") is not None:
+        try:
+            wroots = load_policy().get("allow_write", [])
+        except Exception as e:
+            print("任务    :", tid)
+            print("文件    :", path)
+            print("校验    :", mode)
+            print("判定    : FAIL")
+            print("原因    : 读取 policy.json 失败，拒绝写出 out：%s" % e)
+            record(tid, path, "", "policy error: %s" % e, "FAIL", code="POLICY_ERROR")
+            sys.exit(2)
+        if not within_roots(spec.get("out"), wroots):
+            print("任务    :", tid)
+            print("文件    :", path)
+            print("校验    :", mode)
+            print("白名单  :", wroots)
+            print("MCP 调用: 0（out 路径越界，门内不接触执行层）")
+            print("判定    : REFUSED")
+            record(tid, path, "", "REFUSED: out path outside allow_write", "REFUSED",
+                   code="PATH_DENIED")
             sys.exit(3)
 
     agent_py = os.path.join(BASE, "agent", "cdp_agent.py")
@@ -518,7 +581,8 @@ def run_web_check(tid, spec, flag, spec_path):
         record(tid, path, expect, "bad agent stdout: %s" % (r.stdout or "")[-120:],
                "UNVERIFIABLE", code="AGENT_BAD_OUTPUT")
         sys.exit(3)
-    if data.get("status") == "REFUSED":
+    exec_status = str(data.get("exec_status") or "").upper()
+    if exec_status == "REFUSED":
         print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
         reason = str(data.get("error") or data.get("reason") or data)
         print("原因    :", reason)
@@ -527,44 +591,68 @@ def run_web_check(tid, spec, flag, spec_path):
         code = "DOMAIN_DENIED" if ("domain" in low or "allow_domains" in low or "blocked" in low) else "AGENT_REFUSED"
         record(tid, path, expect, reason or "REFUSED", "REFUSED", code=code, claimed="REFUSED")
         sys.exit(3)
-    if r.returncode == 3 or data.get("status") == "UNVERIFIABLE":
+    if exec_status == "UNVERIFIABLE":
         print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
-        print("原因    :", data.get("error") or data.get("reason") or data)
+        reason = str(data.get("error") or data.get("reason") or data)
+        print("原因    :", reason)
         print("判定    : UNVERIFIABLE")
-        record(tid, path, expect, "agent UNVERIFIABLE: %s" % (data.get("error") or data),
-               "UNVERIFIABLE", code="AGENT_UNVERIFIABLE",
-               claimed=data.get("status") or "UNVERIFIABLE")
+        record(tid, path, expect, "agent UNVERIFIABLE: %s" % reason,
+               "UNVERIFIABLE", code="AGENT_UNVERIFIABLE", claimed="UNVERIFIABLE")
+        sys.exit(3)
+    if exec_status != "OK" or r.returncode != 0:
+        print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
+        print("原因    : agent 未返回合法 exec_status=OK（exec_status=%r, 退出=%s）"
+              % (exec_status, r.returncode))
+        print("判定    : UNVERIFIABLE")
+        record(tid, path, expect,
+               "invalid agent protocol: exec_status=%r exit=%s" % (exec_status, r.returncode),
+               "UNVERIFIABLE", code="AGENT_BAD_OUTPUT", claimed=data.get("status"))
         sys.exit(3)
 
-    oracle = spec.get("oracle", "exact")
+    oracle = spec.get("oracle", "structure" if (spec.get("url") and flag == "act") else "exact")
     got = data.get("hint") if flag == "read" else data.get("got")
     got = "" if got is None else str(got)
     picked = data.get("picked") or {}
     pick_txt = "pick=%s label=%s" % (picked.get("pick"), picked.get("label"))
-    if oracle in ("titles", "structure", "pagination"):
-        ok = (data.get("status") == "PASS") and r.returncode == 0
-    else:
-        ok = (got == expect) and r.returncode == 0
+
+    # P0-1：判定权在 run_task（web_verdict），agent 只回事实
+    judge = judge_web_facts(spec, flag, data)
+    verdict = judge["verdict"]
+    reason = judge["reason"]
+    if verdict == "PASS" and flag == "act" and spec.get("out"):
+        try:
+            out_path = write_web_out(spec["out"], spec, data, judge)
+            reason = (reason + "; out=" + out_path).strip("; ")
+        except Exception as e:
+            verdict = "UNVERIFIABLE"
+            judge["ok"] = False
+            judge["code"] = "WRITE_VERIFY_MISMATCH"
+            reason = "out write failed: %r" % (e,)
+
     print("agent读回:", repr(got))
     if oracle == "pagination":
         print("选中候选:", pick_txt, "role=", picked.get("role"))
     if oracle in ("titles", "structure", "pagination"):
-        print("agent返回:", data.get("status"), "page_loaded=", data.get("page_loaded"),
-              "title=", repr(data.get("page_title", "")))
+        print("agent事实:", "exec_status=", exec_status,
+              "stop_reason=", data.get("stop_reason"),
+              "page_loaded=", data.get("page_loaded"),
+              "title=", repr(data.get("page_title", "")),
+              "titles=", data.get("count", len(data.get("titles") or [])))
     print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
     print("详情    :", data.get("result") or result_path)
-    print("判定    :", "PASS" if ok else "FAIL")
-    if not ok and data.get("reason"):
-        print("原因    :", data["reason"])
-    ledger_val = got
+    print("判定    :", verdict)
+    if verdict != "PASS":
+        print("原因    :", reason)
+    if judge.get("claimed") is not None:
+        print("agent自报:", judge["claimed"], " 假绿:",
+              "true" if judge.get("false_green") else "false")
+    ledger_val = judge["truth"] or got
     if oracle == "pagination":
-        ledger_val = "%s; %s" % (pick_txt, data.get("reason") or got)
-    fail_code = None
-    if not ok:
-        fail_code = "EXPECT_MISMATCH" if oracle == "exact" else "VERIFY_FAIL"
-    record(tid, path, expect, ledger_val, "PASS" if ok else "FAIL",
-           code=fail_code, claimed=data.get("status"))
-    sys.exit(0 if ok else 2)
+        ledger_val = "%s; %s" % (pick_txt, reason or ledger_val)
+    record(tid, path, expect, ledger_val, verdict,
+           code=None if verdict == "PASS" else judge["code"],
+           claimed=judge.get("claimed"))
+    sys.exit(0 if verdict == "PASS" else (3 if verdict == "UNVERIFIABLE" else 2))
 
 def card_invalid_exit(raw, spec_path, msg):
     """任务卡不合规：一律 UNVERIFIABLE + CARD_INVALID，不进入执行层。"""
@@ -722,7 +810,33 @@ def read_failure_code(truth, got, expected):
     return "VERIFY_FAIL"
 
 
+def judge_web_cli(spec_path, payload_path):
+    """P0-1 反证入口：只跑判定器，不执行浏览器/不写台账。"""
+    try:
+        with open(spec_path, encoding="utf-8") as f:
+            spec = validate_card(json.load(f))
+        with open(payload_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        print("判定    : UNVERIFIABLE")
+        print("原因    : 读取 spec/payload 失败：%r" % (e,))
+        print("原因码  : CARD_INVALID")
+        return 3
+    flag = "read" if spec.get("check") == "web_read" else "act"
+    res = judge_web_facts(spec, flag, data)
+    print("任务    :", spec.get("id", ""))
+    print("判定    :", res["verdict"])
+    print("原因    :", res["reason"])
+    print("原因码  :", res["code"] or "OK")
+    print("自报    :", res["claimed"] if res["claimed"] is not None else "（无）")
+    fg = res.get("false_green")
+    print("假绿    :", "true" if fg else ("false" if fg is False else "null"))
+    return 0 if res["ok"] else (3 if res["verdict"] == "UNVERIFIABLE" else 2)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--judge-web":
+        sys.exit(judge_web_cli(sys.argv[2], sys.argv[3]))
     if len(sys.argv) == 3 and sys.argv[1] == "--verify-png":
         sys.exit(verify_png_cli(sys.argv[2]))
     try:
