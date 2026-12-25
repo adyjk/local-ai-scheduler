@@ -78,3 +78,17 @@
 - PaperSpace：`git log --oneline -3` → `61b5899` / `4636e53` / `72bba92`；运行进程 `PaperSpace.exe`，日志 `build\Release\paperspace.log`。
 - 本地服务：`127.0.0.1:11434` Ollama；`127.0.0.1:8000` Windows-MCP；`0.0.0.0:8081` `ai_scheduler.py --web`；`127.0.0.1:9223` 专用 Edge CDP。
 - 已验证网页卡：`tasks\p1.json`/`p2.json`/`p3.json`/`p5.json`/`p6.json` → PASS；`p2_wrong`/`p3_wrong`/`p5_no_pager`/`p6_no_pager` → FAIL；`p4_leak`/`p6_badout` → REFUSED。
+## 6. 已落地（2026-12-25 下午）
+
+### 6.1 模型操作模式开关（8081 网页）
+- 新增 `scheduler_data/model_mode.json`：`cloud`（默认，不点亮按钮）= 允许云端；`local`（点亮按钮）= 纯本地，所有云端入口硬关闭。
+- 新增接口：`GET /mode` 返回 `{mode, local, cloud_ready, cloud_model}`；`POST /mode {"mode":"local|cloud"}` 持久化并写事件日志；`/status` 同步带 `model_mode/cloud_ready/cloud_model`，前端 2s 轮询自动对齐多设备状态。
+- `web_ui.html` 头部新增开关按钮「本地模型操作 · 云端/纯本地」：点亮 = 纯本地（绿色），不点亮 = 云端；点击即 `POST /mode`。
+- 纯本地硬约束：`_cloud_allowed()` 为假；`_is_cloud_model` 恒 False；`_ollama_generate` 遇 `cloud:` 模型名回落 `qwen3:8b`；`_cloud_generate` 直接走本地；`_cloud_agent` 直接返回空；`_should_use_cloud` 返回 False；`_chat_once` 强制 dispatcher 回落本地模型，结果带 `model_mode`。
+- 后续模型实体租约可直接读取该模式作为 `owner` 初值（local/cloud），网页开关就是实体归属切换入口。
+
+### 6.2 桌面窗口识别修复（8081“没能切换到窗口”）
+- 根因：`_foreground_matches` / `_activate_window` 只匹配窗口标题；Edge 标题是网页标题，不含「浏览器/msedge」，导致前台判断恒 False。
+- 修复：新增 `_window_identity_text(hwnd)` 采集 **标题 + 窗口类名 + 进程 exe 名**；`_activate_window` 与 `_foreground_matches` 改为按身份串匹配，并补齐 ctypes 64 位 `HWND/HANDLE` 的 argtypes/restype。
+- 实测：Edge 任意标题窗口 `_activate_window(['浏览器','msedge'])` 返回 True，前台匹配 True；记事本关键词对 Edge 返回 False（防误输入）；`activate_window` 后前台确为 Edge。
+- 未做：`open_url` 指定浏览器（夸克/Edge 新窗口）与多意图拆步，仍待后续。
