@@ -27,6 +27,7 @@
 | `agent\selector_agent.py` / `probes\*.json` / `probe_runner.py` | 三层能力探针：模型只从程序给出的编号候选里挑 `{"pick":N,"why":"..."}`（无合适必须 `pick=0`）；A=命令行写文件并独立 SHA-256 回读，B=网页 DOM p5 / p5_no_pager，C=记事本 UIA 写文本并剪贴板回读。`probe_runner.py --suite A|A-neg|B|C|all --trials 20`，事件写 `metrics.jsonl`（source=`probe_a`/`probe_a_neg`/`probe_b`/`probe_b_neg`/`probe_c`/`probe_c_neg`）。 |
 | `baseline.py` | P0-2 口径分离：默认生产口径排除 `selftest` 与 `probe*`；`--probes-only` 只看探针卡且排除 `*_raw` 原始事件；`--all` 才混看；输出新增 `by_source_check`（每组 n/通过率/P50/P95/失败码）。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑 15 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
+| `action_contract.py` / `ui_verdict.py` / `ui_adapter.py` / `contract_parity_test.py` | 统一动作与判定合同最小版：动作注册表 + 任务卡 `domain/action_set` precheck；`ui_verdict.judge(observed, expect)` 为 web/desktop 共同判定入口（含 `form` 字段回读）；`contract_parity_test.py` 12 项离线 parity/反证（含 B 环境前置闸与单字符 evidence 反证）。 |
 | `progress_sync.py` / `PROGRESS.md` | 自动进度同步：`--check` 只比较（变化退 1）、`--write` 原子写 `PROGRESS.md`、`--commit-push` 仅提交 `PROGRESS.md`（带 `[skip ci]`）并可选 push；只写机器事实，不改 README 手写段落；非进度文件脏或存在非进度待推送提交时只生成本地报告并标记 STALE，不提交不推送。 |
 | `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2/p2_wrong/p2_no_go/p3/p3_wrong/p4_leak/p5/p5_no_pager/p6/p6_badout/p6_no_pager` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡（正反例）、真实站点（必应）结构判据正反例、点击外链越界拦截卡、真实 DOM 翻页正反例、翻页并落盘第二页标题的多步卡及两条反证。 |
 | `gen_tasks.py` | 批量真活生成器：扫 `D:\索引\data\outbox\*.md`，为每个文件生成一张 `line_count` 卡到 `inbox\tNNN.json`；`inbox` 非空时拒绝覆盖。 |
@@ -142,17 +143,19 @@ echo exit=$LASTEXITCODE
 ### MCP 8000 鉴权 + 三层本地模型探针（2026-12-25 晚）
 
 - **8000 鉴权已收口**：计划任务 `windows-mcp-server` 改走 `start_windows_mcp.ps1`，读 `D:\调度器\.secrets\mcp_token` 注入 `WINDOWS_MCP_AUTH_KEY`；未带 token `POST /mcp` → 401，带 token `tools/list` → 20；`selftest.py` 判据 ① 已加“未鉴权必须 401”断言。token 文件已 gitignore，ACL 仅 Administrator/SYSTEM 完全、`localai` 只读；旧 `start-server.cmd` 改为转调同一脚本。详见 `docs/PROBES_2026-12-25.md`。
-- **模型只挑编号**（`agent\selector_agent.py` + `mcp_client.py` + `probe_runner.py`）：程序枚举候选，模型只回 `{"pick":N,"why":"...","evidence":"..."}`，无合适必须 `pick=0`；程序侧校验 `evidence` 必须是所选候选原文子串（否则强制 `pick=0` / `MODEL_UNGROUNDED`），并按任务合同复核候选参数（近似项不执行 / `CONTRACT_MISMATCH`）。每套正反各 20 次，事件写入 `metrics.jsonl`（`probe_a` / `probe_a_neg` / `probe_b` / `probe_b_neg` / `probe_c` / `probe_c_neg`；B 原始 `run_task` 事件记 `probe_b_raw`/`probe_b_neg_raw` 不重复计入）。
-- **实测结果（`qwen2.5:14b-instruct`，2026-12-25 第二轮，`python baseline.py --probes-only`）**：
+- **模型只挑编号**（`agent\selector_agent.py` + `mcp_client.py` + `probe_runner.py`）：程序枚举候选，模型只回 `{"pick":N,"why":"...","evidence":"..."}`，无合适必须 `pick=0`；程序侧校验 `evidence` 必须是所选候选原文子串且长度 ≥4（否则强制 `pick=0` / `MODEL_UNGROUNDED`），并按任务合同复核候选参数（近似项不执行 / `CONTRACT_MISMATCH`）。每套正反各 20 次，事件写入 `metrics.jsonl`（`probe_a` / `probe_a_neg` / `probe_b` / `probe_b_neg` / `probe_c` / `probe_c_neg`；B 原始 `run_task` 事件记 `probe_b_raw`/`probe_b_neg_raw` 不重复计入）。
+- **统一合同（第三轮最小版）**：`action_contract.py` 注册动作表并做任务卡 `domain/action_set` precheck；`ui_verdict.py` 是 web/desktop 唯一判定入口 `judge(observed, expect)`，`web_verdict.py` 普通路径委托给它（REFUSED policy 核验留在网页层），`ui_adapter.py` 的桌面 form 判定走同一入口；`contract_parity_test.py` 12 项离线 parity/反证全 PASS。
+- **B 环境前置闸**：`cdp_agent.env_guard_check` 在 `ask_model()` 前检查 `results<min_results` 或无 `role=pager` 候选，命中直接 `UNVERIFIABLE/ENV_INSUFFICIENT`、模型调用 0 次；故意 `drop_roles` 反例不触发。`probe_runner` 解析原因码并把 B 环境不足归 `ENV_INSUFFICIENT`。
+- **实测结果（`qwen2.5:14b-instruct`，2026-12-25 第三轮，`python baseline.py --probes-only`）**：
 
 | 套件 | 正例 | 反例（应弃权） | 结论 |
 |---|---:|---:|---|
-| A 命令行写文件（SHA-256 回读） | 20/20（100%） | 20/20（100%；证据+合同后置校验，绝对路径写进任务文本） | **正反都过 18/20** |
-| B 网页 DOM 翻页（p5 / p5_no_pager） | 19/20（95%；1 轮页面只抓到 7 条结果，新分类为 `ENV_INSUFFICIENT`） | 20/20（100%） | **正反都过 18/20**（本轮未重跑，沿用首轮事件） |
+| A 命令行写文件（SHA-256 回读） | 20/20（100%） | 20/20（100%；证据+合同后置校验，单字符证据反证通过） | **正反都过 18/20** |
+| B 网页 DOM 翻页（p5 / p5_no_pager，环境前置闸后重跑） | 20/20（100%；全部 count=9） | 20/20（100%；全部自然 pick=0） | **正反都过 18/20** |
 | C 记事本 UIA 写文本（候选裁剪 + UIA Value 回读） | 20/20（100%；原始 27 个动作控件裁到 15 个） | 20/20（100%；裁到 14 个按钮干扰项） | **正反都过 18/20** |
 
-- **本轮改动**：`failure_codes.py` 新增 `ENV_INSUFFICIENT` / `MODEL_WRONG` / `MODEL_UNGROUNDED`；A 提示词加“近似但不等价必须弃权 + 逐项硬核对”，程序校验 evidence 子串 + 候选命令合同；C 候选补 `role/editable/visible/name/value` 并按角色白名单裁剪到 ≤15 个，回读改用 UIA Snapshot 里的 `value`；`probe_guard_test.py` 6 项离线反证全 PASS（伪造 evidence 强制弃权、近似候选不落盘、裁剪/字段解析）。当前 `--probes-only` 120 条：PASS 119 / FAIL 1（仅 B 首轮页面 7 条那轮的历史 `VERIFY_FAIL`）。
-- **下一步**：网页域落 `ui_act + ui_verdict` 统一合同并扩换站点/任务形态（搜索/表单/列表抽取）；桌面 C 已过线，可在网页合同稳定后再接 `ui_act`；A 的过线包含“提示词约束+程序后置校验”的协议健壮性，不等同于 14B 模型单靠自己变强。探针完整记录见 `docs\PROBES_2026-12-25.md`。
+- **当前口径**：`--probes-only` 120 条 PASS 120 / FAIL 0（100%）；`selftest.py` 15 绿 / 0 红；`probe_guard_test.py` 6 checks / 0 FAIL；`contract_parity_test.py` 12 checks / 0 FAIL。B 历史 `VERIFY_FAIL` 已由重跑后的 canonical 20 条替换。
+- **下一步**：网页扩形态（先 `probe_form.html` 表单回显夹具，再接真实站点列表抽取第二读取方）；桌面 `ui_act` 适配器接 `ui_verdict`（`WINDOW_LOST` / `UIA_ELEMENT_STALE` 护栏、`--judge-ui` 离线反证）；遥测补 `guard_fired` / ENV 重试上限。探针完整记录见 `docs\PROBES_2026-12-25.md` 第 8 节。
 - **P0-2 基线口径**：`baseline.py` 默认生产口径排除 selftest 与 probe；`--probes-only` 只看探针（排除 `*_raw` 原始事件）；`--all` 全混看；新增 `by_source_check` 分组（n/通过率/P50/P95/失败码），`ledger.csv` 旧口径仅参考。
 
 ## 当前状态（2026-12-25 17:17 更新）

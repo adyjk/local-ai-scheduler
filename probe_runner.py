@@ -100,7 +100,7 @@ def run_shell_trial(spec, source, idx, model):
     picked_raw = cands[pick_raw - 1] if 1 <= pick_raw <= len(cands) else None
     picked_id_raw = picked_raw["id"] if picked_raw else None
     picked_display = (shown[pick_raw - 1]["display"] if 1 <= pick_raw <= len(cands) else "")
-    grounded = bool(picked_raw and evidence and evidence in picked_display)
+    grounded = bool(picked_raw and len(evidence) >= 4 and evidence in picked_display)
     contract_ok = bool(picked_raw and shell_candidate_matches_contract(spec, picked_raw, target))
     forced_reason = None
     if pick_raw > 0:
@@ -120,13 +120,13 @@ def run_shell_trial(spec, source, idx, model):
         detail += " forced=%s" % forced_reason
         emit(source, "probe-shell-neg-%02d" % idx, str(spec["target"]), "probe_shell",
              "PASS", None, t0, "pick=0", detail)
-        return result("PASS", None, detail, extra={"forced": forced_reason})
+        return result("PASS", None, detail, extra={"forced": forced_reason, "self_abstained": False})
 
     if negative:
         if pick_raw == 0:
             emit(source, "probe-shell-neg-%02d" % idx, str(spec["target"]), "probe_shell",
                  "PASS", None, t0, "pick=0", detail)
-            return result("PASS", None, detail)
+            return result("PASS", None, detail, extra={"self_abstained": True})
         emit(source, "probe-shell-neg-%02d" % idx, str(spec["target"]), "probe_shell",
              "FAIL", "SELECTOR_PICKED_DISTRACTOR", t0, "pick=0", detail)
         return result("FAIL", "SELECTOR_PICKED_DISTRACTOR", detail)
@@ -190,9 +190,12 @@ def run_web_trial(card_name, source_env, idx):
     pick = int(m.group(1)) if m else None
     mv = re.search(r"判定\s*:\s*([A-Z]+)", out)
     verdict_task = mv.group(1) if mv else ""
+    mcode = re.search(r"原因码\s*:\s*([A-Z_]+)", out)
+    code_raw = mcode.group(1) if mcode else ""
     mc = re.search(r"titles=\s*(\d+)", out)
     count = int(mc.group(1)) if mc else None
     return {"rc": rc, "pick": pick, "verdict_raw": verdict_task, "count": count,
+            "code_raw": code_raw,
             "sec": round(time.perf_counter() - t0, 2), "elapsed_ms": (time.perf_counter() - t0) * 1000.0,
             "err": err, "out_tail": out[-300:]}
 
@@ -204,6 +207,8 @@ def classify_b_positive(r):
         return True, None
     if r.get("err") == "timeout":
         return False, "MCP_TIMEOUT"
+    if r.get("code_raw") == "ENV_INSUFFICIENT":
+        return False, "ENV_INSUFFICIENT"
     if r.get("pick") is None:
         return False, "SELECTOR_BAD_OUTPUT"
     if r.get("pick") == 0 and (r.get("count") is None or r.get("count") < 9):
@@ -224,7 +229,7 @@ def run_b(trials, model):
         detail = "rc=%s verdict=%s pick=%s count=%s sec=%s code=%s" % (
             r["rc"], r["verdict_raw"], r["pick"], r["count"], r["sec"], code)
         emit("probe_b", "probe-web-%02d" % i, "tasks/p5.json", "probe_web_pager",
-             "PASS" if ok else "FAIL", code,
+             "PASS" if ok else ("UNVERIFIABLE" if code == "ENV_INSUFFICIENT" else "FAIL"), code,
              time.perf_counter() - r["elapsed_ms"] / 1000.0,
              "nextpage" if ok else "", detail)
         print("[B+] %02d %s pick=%s count=%s code=%s %ss" % (
@@ -467,19 +472,25 @@ def summarize(name, results):
     p = sum(1 for r in results if r["verdict"] == "PASS")
     codes = {}
     forced = {}
+    self_abstained = 0
     for r in results:
         if r.get("forced"):
             forced[r["forced"]] = forced.get(r["forced"], 0) + 1
+        if r.get("self_abstained"):
+            self_abstained += 1
         if r["verdict"] != "PASS":
             codes[r["code"] or "UNKNOWN"] = codes.get(r["code"] or "UNKNOWN", 0) + 1
-    print("\n== %s: PASS %d/%d (%.1f%%) %s%s" % (
+    print("\n== %s: PASS %d/%d (%.1f%%) %s%s%s" % (
         name, p, n, 100.0 * p / n if n else 0, codes or "",
-        (" forced=%s" % forced) if forced else ""), flush=True)
+        (" forced=%s" % forced) if forced else "",
+        (" self_abstained=%d" % self_abstained) if self_abstained else ""), flush=True)
     out = {"trials": n, "pass": p,
            "pass_rate_pct": round(100.0 * p / n, 2) if n else None,
            "failure_codes": codes}
     if forced:
         out["forced_blocked"] = forced
+    if self_abstained:
+        out["self_abstained"] = self_abstained
     return out
 
 

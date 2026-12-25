@@ -8,6 +8,8 @@
 import json
 from urllib.parse import urlparse
 
+import ui_verdict
+
 
 CLAIM_VALUES = ("PASS", "FAIL", "REFUSED", "UNVERIFIABLE")
 NEXT_PAGE_LABELS = ("分页:下一页", "分页:2")
@@ -206,6 +208,9 @@ def judge_web_facts(spec, flag, data, allow_domains=None, allow_actions=None):
         return _judge_refused(data, claimed, allow_domains, allow_actions, spec)
     if exec_status == "UNVERIFIABLE":
         reason = str(data.get("reason") or data.get("error") or "agent UNVERIFIABLE")
+        if data.get("env_insufficient") or str(data.get("stop_reason") or "") == "env_insufficient":
+            return _result(False, "UNVERIFIABLE", reason, str(data.get("got") or ""),
+                           claimed, "ENV_INSUFFICIENT")
         return _result(False, "UNVERIFIABLE", reason, str(data.get("got") or ""),
                        claimed, "AGENT_UNVERIFIABLE")
     if exec_status not in EXEC_STATUSES or exec_status != "OK":
@@ -237,114 +242,28 @@ def judge_web_facts(spec, flag, data, allow_domains=None, allow_actions=None):
                        str(data.get("got") or ""), claimed, "VERIFY_UNVERIFIABLE")
 
     expect = str(spec.get("expect", "") or "")
-    got = str(data.get("got") or "")
-
-    if oracle == "exact":
-        ok = got == expect
-        reason = "exact matched" if ok else (
-            "exact mismatch: got %r, expected %r" % (got[:200], expect))
-        return _result(ok, "PASS" if ok else "FAIL", reason, got,
-                       claimed, None if ok else "EXPECT_MISMATCH")
-
-    titles = _titles(data)
-    truth = "\n".join(titles) if titles else got
-    page_loaded = bool(data.get("page_loaded"))
-    page_title = str(data.get("page_title") or "")
-    min_results = int(spec.get("min_results", 5))
-
-    if oracle not in ("structure", "titles", "pagination"):
-        return _result(False, "UNVERIFIABLE", "unknown oracle: %r" % oracle,
-                       truth, claimed, "VERIFY_UNVERIFIABLE")
-
-    if not page_loaded or not page_title.strip():
-        return _result(False, "UNVERIFIABLE",
-                       "page not loaded after action: title=%r" % page_title,
-                       truth, claimed, "VERIFY_UNVERIFIABLE")
-
-    # 协议不变量：新 agent 对 is_url 必定输出 result_slots/empty_titles；缺失或算错即协议违规。
-    slots = _int_or_none(data.get("result_slots"))
-    empty = _int_or_none(data.get("empty_titles"))
-    if slots is None or empty is None:
-        return _result(False, "UNVERIFIABLE",
-                       "result_slots/empty_titles missing; protocol violation",
-                       truth, claimed, "AGENT_BAD_OUTPUT")
-    if slots < 0 or empty < 0 or slots < len(titles) or slots != len(titles) + empty:
-        return _result(False, "UNVERIFIABLE",
-                       "inconsistent slots=%d titles=%d empty=%d; protocol violation"
-                       % (slots, len(titles), empty), truth, claimed, "AGENT_BAD_OUTPUT")
-    if slots == 0:
-        return _result(False, "UNVERIFIABLE",
-                       "extractor found 0 result slots on a loaded page; selector/verification "
-                       "page/redesign, not business insufficient results",
-                       truth, claimed, "EXTRACTOR_NO_SLOTS")
-
-    def count_verdict():
-        if slots < min_results:
-            return _result(False, "FAIL",
-                           "results insufficient: slots=%d < %d; title=%r"
-                           % (slots, min_results, page_title),
-                           truth, claimed, "VERIFY_FAIL")
-        if len(titles) < min_results:
-            return _result(False, "UNVERIFIABLE",
-                           "result slots=%d but non-empty titles=%d (empty_titles=%d), "
-                           "need >= %d; title extraction incomplete"
-                           % (slots, len(titles), empty, min_results),
-                           truth, claimed, "TITLE_EXTRACT_INCOMPLETE")
-        return None
-
-    if oracle in ("structure", "titles"):
-        expect_title = expect or (
-            f"{spec.get('input', '')} - 搜索" if spec.get("input") else "")
-        min_title_len = int(spec.get("min_title_len", 4))
-        if expect_title and page_title != expect_title:
-            return _result(False, "FAIL",
-                           "页面标题不符: got %r, expected %r; li.b_algo h2=%d slots=%d"
-                           % (page_title, expect_title, len(titles), slots),
-                           truth, claimed, "VERIFY_FAIL")
-        bad = count_verdict()
-        if bad:
-            return bad
-        short_titles = [t for t in titles if len(t) <= min_title_len]
-        if short_titles:
-            return _result(False, "FAIL",
-                           "title too short (<= %d): %r" % (min_title_len, short_titles[:3]),
-                           truth, claimed, "VERIFY_FAIL")
-        reason = ("structure matched: title=%r; titles=%d (>= %d); slots=%d empty=%d; "
-                  "all titles len > %d"
-                  % (page_title, len(titles), min_results, slots, empty, min_title_len))
-        return _result(True, "PASS", reason, truth, claimed, None)
-
-    # pagination
-    picked = data.get("picked") or {}
-    role = picked.get("role")
-    label = picked.get("label")
-    page1_first = str(data.get("page1_first") or "")
-    bad = count_verdict()
-    if bad:
-        return bad
-    if role != "pager":
-        return _result(False, "FAIL",
-                       "picked non-pager candidate: pick=%s role=%r label=%r"
-                       % (picked.get("pick"), role, label),
-                       truth, claimed, "VERIFY_FAIL")
-    if not _is_next_label(label):
-        return _result(False, "FAIL",
-                       "picked pager but not next page: pick=%s label=%r"
-                       % (picked.get("pick"), label),
-                       truth, claimed, "VERIFY_FAIL")
-    if not page1_first:
-        return _result(False, "FAIL", "page1 baseline first title missing",
-                       truth, claimed, "VERIFY_FAIL")
-    if titles[0] == page1_first:
-        return _result(False, "FAIL",
-                       "first result did not change: page1=%r now=%r; titles=%d"
-                       % (page1_first, titles[:1], len(titles)),
-                       truth, claimed, "VERIFY_FAIL")
-    reason = ("pagination matched: pick=%s label=%r; titles=%d slots=%d empty=%d; "
-              "page1_first=%r -> page2_first=%r"
-              % (picked.get("pick"), label, len(titles), slots, empty,
-                 page1_first, titles[0]))
-    return _result(True, "PASS", reason, truth, claimed, None)
+    observed = {
+        "domain": "web",
+        "url": str(data.get("final_url") or spec.get("url") or ""),
+        "title": str(data.get("page_title") or ""),
+        "values": {
+            "got": str(data.get("got") or ""),
+            "titles": _titles(data),
+            "slots": data.get("result_slots"),
+            "empty": data.get("empty_titles"),
+            "page_loaded": bool(data.get("page_loaded")),
+            "picked": data.get("picked") or {},
+            "page1_first": str(data.get("page1_first") or ""),
+        },
+    }
+    expect_obj = {
+        "oracle": oracle,
+        "expect": expect,
+        "min_results": int(spec.get("min_results", 5)),
+        "min_title_len": int(spec.get("min_title_len", 4)),
+        "input": spec.get("input", ""),
+    }
+    return ui_verdict.judge(observed, expect_obj, claimed=claimed, stop=stop, flag=flag)
 
 
 if __name__ == "__main__":

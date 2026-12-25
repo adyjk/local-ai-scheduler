@@ -9,6 +9,8 @@
 import hashlib
 import json
 
+import action_contract
+
 SCHEMA_VERSION = "1.0"
 SUPPORTED_CHECKS = (
     "line_count", "char_count", "dir_count",
@@ -16,13 +18,15 @@ SUPPORTED_CHECKS = (
     "web_read", "web_act",
 )
 WEB_CHECKS = ("web_read", "web_act")
-ORACLES = ("exact", "titles", "structure", "pagination")
+ORACLES = ("exact", "titles", "structure", "pagination", "form")
+DOMAINS = ("web", "desktop")
 
 ALLOWED_FIELDS = {
     "schema_version", "id", "check", "file", "url", "expect", "content",
     "task", "goal", "input", "input_sel", "click_sel", "result_sel",
     "press_enter", "oracle", "out", "max_steps", "min_results",
     "min_title_len", "timeout_s", "drop_selectors", "drop_roles",
+    "domain", "action_set",
 }
 
 # JSON Schema（供其他语言/其他模型做同样的校验；本模块的手写校验与它等价）
@@ -57,6 +61,9 @@ TASK_CARD_SCHEMA = {
         "timeout_s": {"type": "number", "exclusiveMinimum": 0},
         "drop_selectors": {"type": "array", "items": {"type": "string"}},
         "drop_roles": {"type": "array", "items": {"type": "string"}},
+        "domain": {"type": "string", "enum": list(DOMAINS)},
+        "action_set": {"type": "array", "items": {"type": "string",
+                                                   "enum": list(action_contract.ACTION_NAMES)}},
     },
     "allOf": [
         {"anyOf": [{"required": ["file"]}, {"required": ["url"]}]},
@@ -144,6 +151,16 @@ def validate_card(raw):
     if "oracle" in raw and raw["oracle"] not in ORACLES:
         errors.append("oracle 只能是 %s" % "/".join(ORACLES))
 
+    inferred_domain = "web" if check in WEB_CHECKS else "desktop"
+    if "domain" in raw:
+        if raw["domain"] not in DOMAINS:
+            errors.append("domain 只能是 %s" % "/".join(DOMAINS))
+        elif raw["domain"] != inferred_domain:
+            errors.append("domain=%s 与 check=%s 不匹配（应为 %s）"
+                          % (raw["domain"], check, inferred_domain))
+    if "action_set" in raw:
+        errors.extend(action_contract.validate_action_set(raw["action_set"]))
+
     for key in ("max_steps",):
         if key in raw:
             v = raw[key]
@@ -172,6 +189,22 @@ def validate_card(raw):
     card["schema_version"] = SCHEMA_VERSION
     card["check"] = check
     return card
+
+
+def card_domain(card):
+    """显式 domain 优先；否则按 check 推断（web_* -> web，其余 -> desktop）。"""
+    if isinstance(card, dict) and card.get("domain") in DOMAINS:
+        return card["domain"]
+    check = (card or {}).get("check", "line_count") if isinstance(card, dict) else "line_count"
+    return "web" if check in WEB_CHECKS else "desktop"
+
+
+def card_action_set(card):
+    """显式 action_set 优先；否则用该 domain 的最小默认动作集。"""
+    raw = (card or {}).get("action_set") if isinstance(card, dict) else None
+    if raw is not None:
+        return list(raw)
+    return action_contract.default_action_set(card_domain(card))
 
 
 def card_sha256(card):

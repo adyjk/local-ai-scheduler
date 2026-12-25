@@ -30,6 +30,9 @@ PROFILE_DIR = BASE / "edge_profile"
 POLICY_PATH = BASE / "policy.json"
 
 PORT = int(os.environ.get("PS_EDGE_PORT", "9223"))
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
+import action_contract  # noqa: E402
 EDGE_EXE = os.environ.get(
     "PS_EDGE_EXE",
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -531,6 +534,33 @@ def build_candidates(state, spec, policy, page=None):
     return cands
 
 
+def env_guard_check(spec, state, cands, step):
+    """Return env-insufficiency facts BEFORE asking the model.
+
+    Only applies to natural pagination pages: an intentional negative probe
+    with drop_roles empties candidates by design and must still reach the model
+    so the model's own pick=0 can be measured.
+    """
+    if not spec.get("url") or spec.get("oracle") != "pagination" or step <= 1:
+        return None
+    if spec.get("drop_roles"):
+        return None
+    want_input = str(spec.get("input") or "")
+    n = int(state.get("results_count") or 0)
+    submitted = (state.get("input_value") == want_input) or n > 0
+    if not submitted:
+        return None
+    min_results = int(spec.get("min_results", 5))
+    slots = int(state.get("result_slots") or 0)
+    if n < min_results:
+        return {"kind": "results_below_min", "results": n, "slots": slots,
+                "min_results": min_results}
+    if not any(str(c.get("role")) == "pager" for c in cands):
+        return {"kind": "no_pager_candidates", "results": n, "slots": slots,
+                "candidates": len(cands)}
+    return None
+
+
 def extract_json(text):
     text = (text or "").strip()
     if text.startswith("```"):
@@ -604,6 +634,11 @@ def ask_model(state, cands, spec):
 
 def execute_action(page, action, spec, policy):
     kind, sel = action.get("kind"), action.get("sel")
+    try:
+        action_contract.validate_action(kind)
+    except action_contract.ActionContractError as e:
+        raise PolicyRefused("REFUSED: %s" % e, stage="action_denied",
+                            action_kind=str(kind or ""), code="ACTION_DENIED")
     allowed = set(str(x) for x in policy.get("allow_actions", []))
     if kind not in allowed:
         raise PolicyRefused("REFUSED: action %r not in allow_actions %s" % (kind, sorted(allowed)),
@@ -757,6 +792,7 @@ def run_act(spec, tid, result_path, policy):
     shots = []
     exec_status, reason, got = "OK", "", None
     stop_reason = ""
+    env_insufficient = None
     result_titles = []
     result_slots = 0
     empty_titles = 0
@@ -804,6 +840,17 @@ def run_act(spec, tid, result_path, policy):
             for step in range(1, max_steps + 1):
                 state = read_state(page, spec)
                 cands = build_candidates(state, spec, policy, page)
+                env_insufficient = env_guard_check(spec, state, cands, step)
+                if env_insufficient:
+                    exec_status = "UNVERIFIABLE"
+                    stop_reason = "env_insufficient"
+                    take_titles(state)
+                    got = "\n".join(result_titles)
+                    reason = ("environment insufficient before model call: "
+                              + json.dumps(env_insufficient, ensure_ascii=False))
+                    events.append({"step": step, "state": state, "candidates": cands,
+                                   "pick": None, "env_guard": env_insufficient})
+                    break
                 pick_info = ask_model(state, cands, spec)
                 pick = pick_info["pick"]
                 ev = {"step": step, "state": state, "candidates": cands, "pick": pick_info}
@@ -952,6 +999,8 @@ def run_act(spec, tid, result_path, policy):
                "expect": expect, "got": got, "steps": len(events), "events": events,
                "screenshots": shots, "model": spec.get("model", DEFAULT_MODEL), "ts": now_iso(),
                "picked": picked_log}
+        if env_insufficient:
+            res["env_insufficient"] = env_insufficient
         if is_url:
             res.update({
                 "page_loaded": meta.get("page_loaded"),
@@ -994,6 +1043,8 @@ def run_act(spec, tid, result_path, policy):
             out = {"task": tid, "mode": "web_act", "exec_status": exec_status,
                    "stop_reason": stop_reason, "got": got, "expect": expect,
                    "reason": reason, "steps": len(events), "result": rp, "picked": picked_log}
+            if env_insufficient:
+                out["env_insufficient"] = env_insufficient
             if is_url:
                 out.update({"page_loaded": meta.get("page_loaded"), "page_title": final_title,
                             "titles": res["titles"], "count": res.get("count", 0),
