@@ -7,19 +7,20 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- 代码 HEAD（排除自动进度提交）：`dc1ecc9b47af` fix(progress): treat write-equal-to-HEAD as no-op instead of commit failure
+- 代码 HEAD（排除自动进度提交）：`8e03349e16ae` feat(security): add MCP bearer auth and three-layer local model probes
 - origin/main 最新非进度提交：`dc1ecc9b47af`
-- 代码提交领先/落后：ahead 0 / behind 0
+- 代码提交领先/落后：ahead 2 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
-- 待推送的非进度提交：0 个
+- 待推送的非进度提交：1 个
+  - `8e03349` feat(security): add MCP bearer auth and three-layer local model probes
 
 ## 2. 最近提交
 
+- `8e03349` feat(security): add MCP bearer auth and three-layer local model probes
 - `dc1ecc9` fix(progress): treat write-equal-to-HEAD as no-op instead of commit failure
 - `99993dd` fix(progress): exclude progress commits from snapshot to prevent self-trigger loop
 - `847ce05` feat(progress): add auto progress snapshot sync with guarded commit/push
 - `37673f3` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
-- `742e7be` fix(p0-1b): classify empty result slots as unverifiable and verify refusals
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -32,9 +33,9 @@
 
 ## 5. 最近真实运行（metrics.jsonl，排除 selftest）
 
-- 2026-12-25 20:29:44 `web-act-bing-leak` web_act → REFUSED/DOMAIN_DENIED (6325.5ms)
-- 2026-12-25 20:30:12 `web-act-bing-page2` web_act → PASS (20509.3ms)
-- 2026-12-25 20:30:19 `web-bing-p2-extract` web_act → PASS (6300.9ms)
+- 2026-12-25 21:31:27 `probe-web-neg-19` probe_web_abstain → PASS (5930.0ms)
+- 2026-12-25 21:31:53 `web-act-bing-no-pager` web_act → FAIL/VERIFY_FAIL (26461.0ms)
+- 2026-12-25 21:31:53 `probe-web-neg-20` probe_web_abstain → PASS (26680.0ms)
 
 ## 6. Runner 汇总（runner_last_run.log）
 
@@ -43,5 +44,5 @@
 ## 7. Watcher 状态
 
 - watch.pid=24744，alive=True，inbox 待处理=0 个
-- 最近事件：`selftest_204913.json` exit=0
+- 最近事件：`selftest_213418.json` exit=0
 
