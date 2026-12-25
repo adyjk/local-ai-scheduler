@@ -2,6 +2,8 @@ import csv, json, os, socket, subprocess, sys, time, unicodedata, hashlib
 import urllib.request, urllib.error
 from datetime import datetime
 
+from mcp_auth import auth_header
+
 BASE   = os.path.dirname(os.path.abspath(__file__))
 RUN    = os.path.join(BASE, "run_task.py")
 LEDGER = os.path.join(BASE, "ledger.csv")
@@ -16,6 +18,7 @@ ROWS   = []
 def post(payload, timeout=30):
     h = {"Content-Type": "application/json",
          "Accept": "application/json, text/event-stream"}
+    h.update(auth_header())
     if SID["v"]:
         h["mcp-session-id"] = SID["v"]
     req = urllib.request.Request(MCP, json.dumps(payload).encode(), h, method="POST")
@@ -71,6 +74,21 @@ def emit(no, name, ok, lines, truth="", detail=""):
 
 # ---------- ① MCP 握手 + 工具表 ----------
 def c1():
+    unauth_status = None
+    try:
+        req = urllib.request.Request(
+            MCP,
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                                   "clientInfo": {"name": "selftest-unauth", "version": "1.0"}}}).encode(),
+            {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+            method="POST")
+        with urllib.request.urlopen(req, timeout=10) as r:
+            unauth_status = r.status
+    except urllib.error.HTTPError as e:
+        unauth_status = e.code
+    except Exception as e:
+        unauth_status = repr(e)
     try:
         post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-03-26", "capabilities": {},
@@ -82,14 +100,15 @@ def c1():
         emit("①", "MCP 握手/工具表", False, ["握手异常：%r" % (e,)], "", "握手异常")
         return
     shell = [n for n in names if "shell" in n.lower()]
-    ok = len(names) > 0 and bool(shell)
+    ok = unauth_status == 401 and len(names) > 0 and bool(shell)
     emit("①", "MCP 握手/工具表", ok,
          ["endpoint      : %s" % MCP,
+          "未鉴权请求    : HTTP %s（期望 401）" % unauth_status,
           "session-id    : %s" % SID["v"],
           "工具数        : %d" % len(names),
           "shell 类工具  : %s" % shell,
           "工具名单      : %s" % names],
-         "%d tools" % len(names), "tools=%d shell=%s" % (len(names), shell))
+         "%d tools" % len(names), "unauth=%s tools=%d shell=%s" % (unauth_status, len(names), shell))
 
 # ---------- ② a.json 行数 PASS / 退出 0 ----------
 def c2():

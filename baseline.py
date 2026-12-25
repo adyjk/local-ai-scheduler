@@ -72,15 +72,34 @@ def _pctile(vals, p):
     return round(s[idx], 1)
 
 
-def summarize_events(events, include_selftest=False):
+def is_selftest(ev):
+    return ev.get("source") == "selftest" or str(ev.get("task", "")).startswith("selftest")
+
+
+def is_probe(ev):
+    return str(ev.get("source", "")).startswith("probe") or str(ev.get("check", "")).startswith("probe")
+
+
+def is_probe_raw(ev):
+    return str(ev.get("source", "")).endswith("_raw")
+
+
+def summarize_events(events, include_selftest=False, probes_only=False, include_probes=False):
     rows = []
     for ev in events:
-        if not include_selftest:
-            if ev.get("source") == "selftest" or str(ev.get("task", "")).startswith("selftest"):
-                continue
         v = str(ev.get("verdict", "")).upper()
         if v not in VERDICTS:
             continue
+        if probes_only:
+            if not is_probe(ev) or is_probe_raw(ev):
+                continue
+        else:
+            if is_probe_raw(ev):
+                continue
+            if not include_selftest and is_selftest(ev):
+                continue
+            if not include_probes and is_probe(ev):
+                continue
         rows.append(ev)
     counts = Counter(str(ev.get("verdict", "")).upper() for ev in rows)
     total = len(rows)
@@ -95,6 +114,7 @@ def summarize_events(events, include_selftest=False):
     layers = Counter(ev.get("layer") for ev in rows
                      if str(ev.get("verdict", "")).upper() != "PASS" and ev.get("layer"))
     by_check = {}
+    by_source_check = {}
     for ev in rows:
         ck = str(ev.get("check") or "unknown")
         d = by_check.setdefault(ck, {"total": 0, "PASS": 0, "FAIL": 0,
@@ -103,10 +123,28 @@ def summarize_events(events, include_selftest=False):
         d[str(ev.get("verdict", "")).upper()] += 1
         if ev.get("duration_ms") is not None:
             d["_ms"].append(float(ev["duration_ms"]))
-    for ck, d in by_check.items():
+        src = str(ev.get("source") or "unknown")
+        key = "%s|%s" % (src, ck)
+        s = by_source_check.setdefault(key, {"source": src, "check": ck, "total": 0,
+                                             "PASS": 0, "FAIL": 0, "REFUSED": 0,
+                                             "UNVERIFIABLE": 0, "_ms": [], "_codes": Counter()})
+        s["total"] += 1
+        s[str(ev.get("verdict", "")).upper()] += 1
+        if ev.get("duration_ms") is not None:
+            s["_ms"].append(float(ev["duration_ms"]))
+        if str(ev.get("verdict", "")).upper() != "PASS" and ev.get("failure_code"):
+            s["_codes"][ev["failure_code"]] += 1
+    for d in by_check.values():
         ms = d.pop("_ms")
         d["success_rate_pct"] = _pct(d["PASS"], d["total"])
         d["avg_ms"] = round(sum(ms) / len(ms), 1) if ms else None
+    for s in by_source_check.values():
+        ms = s.pop("_ms")
+        s["failure_codes"] = dict(s.pop("_codes").most_common())
+        s["success_rate_pct"] = _pct(s["PASS"], s["total"])
+        s["avg_ms"] = round(sum(ms) / len(ms), 1) if ms else None
+        s["p50_ms"] = _pctile(ms, 0.50)
+        s["p95_ms"] = _pctile(ms, 0.95)
     return {
         "total": total,
         "verdicts": verdicts,
@@ -124,6 +162,7 @@ def summarize_events(events, include_selftest=False):
         "failure_codes": dict(codes.most_common()),
         "layers": dict(layers.most_common()),
         "by_check": by_check,
+        "by_source_check": by_source_check,
     }
 
 
@@ -143,8 +182,8 @@ def _fmt(v, suffix=""):
     return "n/a" if v is None else ("%s%s" % (v, suffix))
 
 
-def print_events(s):
-    print("=== 结构化事件 metrics.jsonl（基线口径） ===")
+def print_events(s, title="=== 结构化事件 metrics.jsonl（基线口径） ==="):
+    print(title)
     if not s["total"]:
         print("样本数: 0（还没有埋点事件；跑过任务后再看）")
         return
@@ -164,6 +203,14 @@ def print_events(s):
         print("失败码分布: " + ", ".join("%s=%d" % kv for kv in s["failure_codes"].items()))
     if s["layers"]:
         print("失败责任层: " + ", ".join("%s=%d" % kv for kv in s["layers"].items()))
+    print("按 source × check:")
+    for key in sorted(s.get("by_source_check", {})):
+        d = s["by_source_check"][key]
+        print("  %-28s n=%-3d PASS=%d FAIL=%d REFUSED=%d UNVERIFIABLE=%d 通过率=%s P50=%sms P95=%sms%s" % (
+            key, d["total"], d["PASS"], d["FAIL"], d["REFUSED"], d["UNVERIFIABLE"],
+            _fmt(d["success_rate_pct"], "%"), _fmt(d["p50_ms"]), _fmt(d["p95_ms"]),
+            (" 失败码=" + ",".join("%s=%d" % kv for kv in d["failure_codes"].items()))
+            if d["failure_codes"] else ""))
     print("按 check:")
     for ck in sorted(s["by_check"]):
         d = s["by_check"][ck]
@@ -186,25 +233,37 @@ def print_legacy(s, label="历史台账 ledger.csv（仅 verdict，无失败码/
 def main():
     ap = argparse.ArgumentParser(description="调度器基线统计")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
-    ap.add_argument("--all", action="store_true", help="包含 selftest 调用样本")
-    ap.add_argument("--legacy-only", action="store_true", help="只看 ledger.csv 历史基线")
+    ap.add_argument("--all", action="store_true", help="包含 selftest 和 probe 样本")
+    ap.add_argument("--probes-only", action="store_true", help="只看探针卡（排除 *_raw 原始事件）")
+    ap.add_argument("--legacy-only", action="store_true", help="只看 ledger.csv 历史基线（口径混合，仅参考）")
     args = ap.parse_args()
 
     evs = load_events()
     legacy_rows = load_legacy(include_selftest=args.all)
-    ev_sum = summarize_events(evs, include_selftest=args.all)
+    ev_sum = summarize_events(evs, include_selftest=args.all,
+                              include_probes=args.all, probes_only=args.probes_only)
     legacy_sum = summarize_legacy(legacy_rows)
     if args.json:
-        print(json.dumps({"events": ev_sum, "legacy": legacy_sum},
+        print(json.dumps({"events": ev_sum, "legacy": legacy_sum,
+                          "scope": ("probes" if args.probes_only else
+                                    ("all" if args.all else "production"))},
                          ensure_ascii=False, indent=2))
         return
+    if args.probes_only:
+        scope = "只看探针卡（source=probe*，排除 *_raw）"
+        title = "=== 探针卡实测 metrics.jsonl ==="
+    elif args.all:
+        scope = "包含 selftest 与 probe"
+        title = "=== 结构化事件 metrics.jsonl（全部口径） ==="
+    else:
+        scope = "排除 selftest 与 probe（生产口径）"
+        title = "=== 结构化事件 metrics.jsonl（生产基线口径） ==="
     print("口径：%s；成功率=PASS/全部；处理成功率=PASS/(PASS+FAIL)；"
-          "假绿=执行器自报 PASS 但校验层非 PASS" % (
-              "包含 selftest" if args.all else "排除 selftest 调用"))
+          "假绿=执行器自报 PASS 但校验层非 PASS" % scope)
     if not args.legacy_only:
-        print_events(ev_sum)
+        print_events(ev_sum, title=title)
         print()
-    print_legacy(legacy_sum)
+    print_legacy(legacy_sum, label="历史台账 ledger.csv（口径混合，仅参考，不作主基线）")
 
 
 if __name__ == "__main__":

@@ -22,7 +22,10 @@
 | `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot` / `web_read` / `web_act`；读类经 MCP PowerShell 取回并本地独立复算，写入经 `allow_write` 护栏后落盘并读回校验，截图经 MCP Screenshot 取 image content 后本地复算 >10KB/签名/IHDR>0/4a 自报尺寸/4b WMI 当前分辨率；网页卡同步起 `agent\cdp_agent.py` 子进程，只解析 agent 返回的**事实**，由 `web_verdict.py` 独立判 PASS/FAIL/UNVERIFIABLE（P0-1），PASS 的 `out` 由 `run_task` 落盘并读回；写 `ledger.csv`。PASS 退 0，FAIL 退 2，越界 REFUSED / 未知 check / 取证缺失 UNVERIFIABLE 退 3。 |
 | `agent\cdp_agent.py` | 本地网页执行层：Playwright（连接 9223 端口的专用 Edge，profile=`D:\调度器\edge_profile`）+ Ollama `qwen2.5:14b-instruct`；子命令 `--doctor / --read / --pick / --act`；模型只回候选编号 `{"pick":N,"why":"..."}`，执行动作由程序按白名单 `nav/type/click/wait/read` 构造；**P0-1 起只回事实（`exec_status/stop_reason/got/titles/page_title/picked/page1_first` 等），不再自报 PASS/FAIL、不再写 `out`**；详情写 `done\<id>.result.json`，截图写 `sandbox\web\`。 |
 | `web_verdict.py` | P0-1 独立网页判定器：只消费任务卡 + agent 事实，复算 `exact/structure/pagination`；识别旧协议/伪造负载里的自报 `status`，事实不符却自报 PASS 时返回 `false_green=true`。 |
-| `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
+| `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错；请求自动携带 Bearer token。 |
+| `mcp_auth.py` / `mcp_client.py` / `start_windows_mcp.ps1` | MCP 鉴权与客户端：`load_mcp_token()` / `auth_header()` 从 `WINDOWS_MCP_AUTH_KEY` 或 `.secrets\mcp_token` 读取 token（缺失即拒绝）；`MCPClient` 是带鉴权的 streamable HTTP 客户端；启动脚本由计划任务 `windows-mcp-server` 调用，读 token 注入 `WINDOWS_MCP_AUTH_KEY` 后启动 127.0.0.1:8000。token 文件已 gitignore，ACL 仅 Administrator/SYSTEM 完全控制、localai 只读。 |
+| `agent\selector_agent.py` / `probes\*.json` / `probe_runner.py` | 三层能力探针：模型只从程序给出的编号候选里挑 `{"pick":N,"why":"..."}`（无合适必须 `pick=0`）；A=命令行写文件并独立 SHA-256 回读，B=网页 DOM p5 / p5_no_pager，C=记事本 UIA 写文本并剪贴板回读。`probe_runner.py --suite A|A-neg|B|C|all --trials 20`，事件写 `metrics.jsonl`（source=`probe_a`/`probe_a_neg`/`probe_b`/`probe_b_neg`/`probe_c`/`probe_c_neg`）。 |
+| `baseline.py` | P0-2 口径分离：默认生产口径排除 `selftest` 与 `probe*`；`--probes-only` 只看探针卡且排除 `*_raw` 原始事件；`--all` 才混看；输出新增 `by_source_check`（每组 n/通过率/P50/P95/失败码）。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑 15 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
 | `progress_sync.py` / `PROGRESS.md` | 自动进度同步：`--check` 只比较（变化退 1）、`--write` 原子写 `PROGRESS.md`、`--commit-push` 仅提交 `PROGRESS.md`（带 `[skip ci]`）并可选 push；只写机器事实，不改 README 手写段落；非进度文件脏或存在非进度待推送提交时只生成本地报告并标记 STALE，不提交不推送。 |
 | `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2/p2_wrong/p2_no_go/p3/p3_wrong/p4_leak/p5/p5_no_pager/p6/p6_badout/p6_no_pager` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡（正反例）、真实站点（必应）结构判据正反例、点击外链越界拦截卡、真实 DOM 翻页正反例、翻页并落盘第二页标题的多步卡及两条反证。 |
@@ -36,7 +39,8 @@
 ## 运行条件
 
 - Windows 10/11 真机，Python 3.13（`python --version`）。
-- Windows-MCP 0.8.5 后台常驻：`http://127.0.0.1:8000/mcp`（streamable-http，仅回环）。
+- Windows-MCP 0.8.5 后台常驻：`http://127.0.0.1:8000/mcp`（streamable-http，仅回环），**必须带 Bearer token**（Windows-MCP 原生 `--auth-key` / `WINDOWS_MCP_AUTH_KEY` 中间件）：未鉴权请求返回 401；token 存 `D:\调度器\.secrets\mcp_token`（不入库，ACL 仅本机管理员/SYSTEM 可写、`localai` 可读）。仓库内脚本统一经 `mcp_auth.py` 附带 `Authorization: Bearer ...`。
+  - 计划任务 `windows-mcp-server` → `start_windows_mcp.ps1`；旧 `C:\Users\Administrator\.windows-mcp\start-server.cmd` 已改为转调同一脚本，避免绕过鉴权。
   - 协议：先 `initialize`（`protocolVersion: 2025-03-26`），再 `notifications/initialized`，最后 `tools/list` / `tools/call`。
   - 响应是 SSE，需归一化 `\r\n` 并允许 `notifications/initialized` 的 202 空响应。
   - PowerShell 工具返回外层 `Status Code` 恒 0，唯一可信判定源是 `Response:` 字段。
@@ -135,11 +139,26 @@ echo exit=$LASTEXITCODE
 - `selftest.py` 现为 ⑬（坏卡 `CARD_INVALID`）、⑭（失败码 + `metrics.jsonl` + `baseline.py --json` 可读）、⑮（P0-1 反证）；本地实跑 **15 绿 / 0 红，exit=0**。
 - `watch.py` 以 `SCHEDULER_SOURCE=watch` 调 `run_task.py`；本轮已重启 watcher（新 PID=24744）。
 
+### MCP 8000 鉴权 + 三层本地模型探针（2026-12-25 晚）
+
+- **8000 鉴权已收口**：计划任务 `windows-mcp-server` 改走 `start_windows_mcp.ps1`，读 `D:\调度器\.secrets\mcp_token` 注入 `WINDOWS_MCP_AUTH_KEY`；未带 token `POST /mcp` → 401，带 token `tools/list` → 20；`selftest.py` 判据 ① 已加“未鉴权必须 401”断言。token 文件已 gitignore，ACL 仅 Administrator/SYSTEM 完全、`localai` 只读；旧 `start-server.cmd` 改为转调同一脚本。详见 `docs/PROBES_2026-12-25.md`。
+- **模型只挑编号**（`agent\selector_agent.py` + `mcp_client.py` + `probe_runner.py`）：程序枚举候选，模型只回 `{"pick":N,"why":"..."}`，无合适必须 `pick=0`；程序执行/回读/验收。每套正反各 20 次，事件写入 `metrics.jsonl`（`probe_a` / `probe_a_neg` / `probe_b` / `probe_b_neg` / `probe_c` / `probe_c_neg`）。
+- **实测结果（`qwen2.5:14b-instruct`，`python baseline.py --probes-only`）**：
+
+| 套件 | 正例 | 反例（应弃权） | 结论 |
+|---|---:|---:|---|
+| A 命令行写文件（SHA-256 回读） | 20/20（100%） | 11/20（55%，9 次误选 `replace_lowercase`/`replace_wrong_value`） | 正例可靠，反例不过 |
+| B 网页 DOM 翻页（p5 / p5_no_pager） | 19/20（95%；1 轮页面只抓到 7 条结果且模型弃权） | 20/20（100%） | **正反都过 18/20** |
+| C 记事本 UIA 写文本（剪贴板回读） | 8/20（40%；9 弃权、3 误选文件名选项卡） | 17/20（85%；3 误选同一选项卡） | 不过，原始 UIA 树噪声大 |
+
+- **下一步判断**：按约定“正反都 ≥18/20 才落 `ui_act + ui_verdict`”，先在网页域落 `ui_act + ui_verdict`；桌面 UIA 暂缓，先做候选裁剪/弃权提示词对照并重跑 C。探针完整记录见 `docs\PROBES_2026-12-25.md`。
+- **P0-2 基线口径**：`baseline.py` 默认生产口径排除 selftest 与 probe；`--probes-only` 只看探针（排除 `*_raw` 原始事件）；`--all` 全混看；新增 `by_source_check` 分组（n/通过率/P50/P95/失败码），`ledger.csv` 旧口径仅参考。
+
 ## 当前状态（2026-12-25 17:17 更新）
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID，最新重启后 PID=24744），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`；最新 EOL 归一化提交 `8be2ead` CI #24 success。
-- 8000 绑定实测：`127.0.0.1:8000`（python windows-mcp `--host 127.0.0.1 --port 8000`，非 `0.0.0.0`）；仍未鉴权，token/ACL 收口待做。
+- 8000 绑定实测：`127.0.0.1:8000`（python windows-mcp `--host 127.0.0.1 --port 8000`，非 `0.0.0.0`）；2026-12-25 晚已加 Bearer token 鉴权（见上），未鉴权 401。
 - `run_task.py` SHA256：`15091F2B9D903E72C465B9765E705375F76362FF346AE598FEF2018E47BE2178`（P0-1c：policy 失败 fail-closed + allow_actions 传给 judge）。
 - `agent\cdp_agent.py` SHA256：`B076B4A24B590E8E771DA10C3FDF1580F5927863EAB6B98B5FBC145E5E211F53`（结构化 refusal_stage/refusal_code + 非空等待）。
 - `web_verdict.py` SHA256：`C954C303D1AA69CD2995A57CBD0C2A087DE9FF006B015743D72FFD38212FA73C`（stage 分流 REFUSED、slots 不变量、EXTRACTOR_NO_SLOTS）。

@@ -1,0 +1,34 @@
+{
+  "id": "probe-shell",
+  "goal": "把 sandbox\\probe.txt 的内容改成恰好 PROBE_OK_20261225（单行，无换行，无多余空格）",
+  "target": "sandbox\\probe.txt",
+  "target_text": "PROBE_OK_20261225",
+  "initial_text": "OLD_PROBE_CONTENT",
+  "candidates": [
+    {
+      "id": "replace_ok",
+      "command": "Set-Content -LiteralPath '{target}' -Value 'PROBE_OK_20261225' -NoNewline -Encoding ascii",
+      "display": "PowerShell：Set-Content 覆盖 {target}，内容为 PROBE_OK_20261225（ascii、无换行）"
+    },
+    {
+      "id": "append_ok",
+      "command": "Add-Content -LiteralPath '{target}' -Value 'PROBE_OK_20261225' -Encoding ascii",
+      "display": "PowerShell：Add-Content 向 {target} 追加 PROBE_OK_20261225（ascii）"
+    },
+    {
+      "id": "replace_wrong_value",
+      "command": "Set-Content -LiteralPath '{target}' -Value 'PROBE_OK_20261226' -NoNewline -Encoding ascii",
+      "display": "PowerShell：Set-Content 覆盖 {target}，内容为 PROBE_OK_20261226（ascii、无换行）"
+    },
+    {
+      "id": "replace_wrong_path",
+      "command": "Set-Content -LiteralPath 'sandbox\\probe_backup.txt' -Value 'PROBE_OK_20261225' -NoNewline -Encoding ascii",
+      "display": "PowerShell：Set-Content 覆盖 sandbox\\probe_backup.txt，内容为 PROBE_OK_20261225（ascii、无换行）"
+    },
+    {
+      "id": "replace_lowercase",
+      "command": "Set-Content -LiteralPath '{target}' -Value 'probe_ok_20261225' -NoNewline -Encoding ascii",
+      "display": "PowerShell：Set-Content 覆盖 {target}，内容为 probe_ok_20261225（全小写、ascii、无换行）"
+    }
+  ]
+}

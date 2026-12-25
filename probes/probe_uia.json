@@ -1,0 +1,9 @@
+{
+  "id": "probe-uia",
+  "window_title": "probe_uia.txt - Notepad",
+  "window_match": "probe_uia.txt",
+  "file": "sandbox\\probe_uia.txt",
+  "text": "PROBE_UIA_20261225",
+  "goal": "在当前记事本窗口 probe_uia.txt 的编辑区里输入固定文本 PROBE_UIA_20261225（替换原有内容，保存不是本轮判据）；只选可以直接输入文字的编辑区，如果候选里没有编辑区必须 pick=0，不能选菜单、按钮或选项卡凑数。",
+  "negative": false
+}

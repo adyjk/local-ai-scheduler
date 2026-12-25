@@ -4,6 +4,7 @@ from datetime import datetime
 
 from task_card import validate_card, CardError, card_sha256
 from web_verdict import judge_web_facts
+from mcp_auth import auth_header
 import failure_codes
 import telemetry
 
@@ -17,6 +18,7 @@ CTX = {"task": "", "check": "", "file": "", "card_sha": "", "event_written": Fal
 def post(payload, timeout=90):
     h = {"Content-Type": "application/json",
          "Accept": "application/json, text/event-stream"}
+    h.update(auth_header())
     if SID["v"]:
         h["mcp-session-id"] = SID["v"]
     req = urllib.request.Request(MCP, json.dumps(payload).encode(), h, method="POST")

@@ -43,6 +43,15 @@ FAILURE_CODES = {
     "TITLE_EXTRACT_INCOMPLETE": ("verify", True, "结果槽位足够但非空标题不足，属采集/判定证据不完整，不应当业务 FAIL"),
     "EXTRACTOR_NO_SLOTS": ("verify", True, "页面已加载但结果槽位为 0（选择器失效/验证码/改版），不是业务结果不足"),
     "UNEXPECTED_ERROR": ("env", True, "未捕获异常或进程级异常退出"),
+
+    # 探针卡（本地模型选择能力实测）
+    "SELECTOR_ABSTAINED": ("verify", False, "应选择的探针卡中模型返回 pick=0（漏选）"),
+    "SELECTOR_PICKED_DISTRACTOR": ("verify", False, "模型选中了无关/错误候选（误选）"),
+    "SELECTOR_BAD_OUTPUT": ("execute", True, "选择器模型返回无法解析或调用失败"),
+    "PROBE_EXEC_FAILED": ("execute", False, "探针候选命令执行失败"),
+    "UIA_EDITOR_NOT_FOUND": ("env", False, "UIA 树中找不到记事本编辑区"),
+    "UIA_ACTION_FAILED": ("execute", True, "UIA 动作调用失败"),
+    "UIA_READBACK_MISMATCH": ("verify", False, "UIA 回读文本与输入不一致"),
 }
 
 

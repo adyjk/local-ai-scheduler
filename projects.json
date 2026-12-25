@@ -2,9 +2,9 @@
   {
     "id": "windows-mcp",
     "路径": "C:\\Users\\Administrator\\AppData\\Roaming\\uv\\tools\\windows-mcp（uv tool 安装，无源码目录）",
-    "启动命令": "C:\\Users\\Administrator\\AppData\\Roaming\\uv\\tools\\windows-mcp\\Scripts\\windows-mcp.exe serve --transport streamable-http --host 127.0.0.1 --port 8000",
+    "启动命令": "计划任务 windows-mcp-server → C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"D:\\调度器\\start_windows_mcp.ps1\"（脚本读 D:\\调度器\\.secrets\\mcp_token 注入 WINDOWS_MCP_AUTH_KEY 后启动 python -m windows_mcp serve --transport streamable-http --host 127.0.0.1 --port 8000；原 start-server.cmd 绕过鉴权，不再使用）",
     "端口": 8000,
-    "探活方式": "POST http://127.0.0.1:8000/mcp 先 initialize 再 tools/list，期望返回 20 个工具（App/DisplayInventory/PowerShell/FileSystem/Snapshot/Screenshot/Click/Type/Scroll/Move/Shortcut/Wait/WaitFor/Scrape/MultiSelect/MultiEdit/Clipboard/Process/Notification/Registry）；只看 tools/list 的 result，不看外层 Status Code（恒 0）",
+    "探活方式": "未带 Authorization 的 POST http://127.0.0.1:8000/mcp 应返回 401；带本机 .secrets\\mcp_token 的 Bearer token 后 initialize + tools/list 期望返回 20 个工具（App/DisplayInventory/PowerShell/FileSystem/Snapshot/Screenshot/Click/Type/Scroll/Move/Shortcut/Wait/WaitFor/Scrape/MultiSelect/MultiEdit/Clipboard/Process/Notification/Registry）",
     "能力动作列表": [
       "Screenshot / Snapshot：屏幕与控件快照",
       "Click / Type / Scroll / Move / Shortcut / MultiSelect / MultiEdit：键鼠与文本操作",
@@ -14,7 +14,7 @@
     ],
     "权限级别": "danger",
     "产物目录": null,
-    "备注": "判 danger 的理由：同时暴露 PowerShell（任意命令）、Registry（注册表读写）、FileSystem（写盘），且 8000 端口无任何鉴权（0.8.5），本机任意进程可直接调用，等于把整机控制权裸露。另：工具返回里外层 Status Code 恒 0，验证只能读 Response 字段（probe1.py 已实测）。"
+    "备注": "判 danger 的理由：同时暴露 PowerShell（任意命令）、Registry（注册表读写）、FileSystem（写盘）。2026-12-25 晚已用 Windows-MCP 原生 --auth-key / WINDOWS_MCP_AUTH_KEY 中间件加 Bearer token：未鉴权请求 401，token 存 D:\\调度器\\.secrets\\mcp_token（.gitignore，ACL 仅 Administrator/SYSTEM 完全控制、localai 只读）；run_task.py / selftest.py / probe1.py / probe_runner.py 通过 mcp_auth.py 自动带 token。工具返回里外层 Status Code 恒 0 的历史限制仍在，验证读 Response 字段。"
   },
   {
     "id": "索引",

@@ -1,5 +1,7 @@
 import json, sys, urllib.request, urllib.error
 
+from mcp_auth import auth_header
+
 MCP = "http://127.0.0.1:8000/mcp"
 FILE = r"D:\调度器\_probe.txt"
 BAD  = r"D:\调度器\_不存在.txt"
@@ -8,6 +10,7 @@ SID  = {"v": None}
 def post(payload, timeout=90):
     h = {"Content-Type": "application/json",
          "Accept": "application/json, text/event-stream"}
+    h.update(auth_header())
     if SID["v"]:
         h["mcp-session-id"] = SID["v"]
     req = urllib.request.Request(MCP, json.dumps(payload).encode(), h, method="POST")
