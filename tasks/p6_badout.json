@@ -1,10 +1,16 @@
 {
   "id": "web-bing-p2-badout",
-  "check": "web_act",
   "url": "https://cn.bing.com/",
-  "query": "本地模型操作网页",
-  "goal": "翻到下一页，并把第二页的全部结果标题交出来",
+  "check": "web_act",
   "oracle": "pagination",
+  "input_sel": "#sb_form_q",
+  "input": "本地模型操作网页",
+  "press_enter": true,
+  "result_sel": "#b_results > li.b_algo h2",
+  "min_results": 5,
+  "timeout_s": 8,
+  "max_steps": 3,
   "out": "D:\\调度器\\bing_p2.json",
-  "min_titles": 5
+  "goal": "把搜索结果翻到下一页",
+  "task": "先在必应搜索框输入“本地模型操作网页”并回车；等结果出来后翻到下一页，并把第二页的全部结果标题交出来。只点分页入口，不要点搜索结果或侧栏链接。"
 }
