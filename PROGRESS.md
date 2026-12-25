@@ -6,23 +6,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- HEAD：`37673f3ac9e8` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
-- origin/main：`37673f3ac9e8`
+- HEAD：`847ce052f873` feat(progress): add auto progress snapshot sync with guarded commit/push
+- origin/main：`847ce052f873`
 - 领先/落后 origin/main：ahead 0 / behind 0
-- 未提交改动（不含 PROGRESS.md）：4 个
-  - ` M .github/workflows/selftest.yml`
-  - ` M .gitignore`
-  - ` M README.md`
-  - `?? progress_sync.py`
+- 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送提交：0 个
 
 ## 2. 最近提交
 
+- `847ce05` feat(progress): add auto progress snapshot sync with guarded commit/push
 - `37673f3` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
 - `742e7be` fix(p0-1b): classify empty result slots as unverifiable and verify refusals
 - `c0f7b2d` feat(p0-1): move web verdict from cdp_agent to run_task
 - `44bca66` feat: task card schema v1, fixed failure codes and baseline metrics
-- `c9313e4` feat: expose entity_press/entity_release tools + document interactor refactor
 
 ## 3. 自检（selftest_last_run.txt）
 
