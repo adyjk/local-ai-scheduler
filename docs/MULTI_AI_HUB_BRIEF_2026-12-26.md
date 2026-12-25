@@ -1,5 +1,7 @@
 # 多 AI 协作调度中枢：讨论简报（2026-12-26）
 
+> 2026-12-26 边界校正：PaperSpace 本机 HEAD `4c8e8c5`、8077 当前未运行；`main.cpp:125` 只有一个 `ModelEntity g_entity`，`InputSource` 仅 User/Model，`CardClaim` 仅 Free/User/Model，`/entity/*` 无 `entity_id`。多 AI 同时打 8077 是抢同一个实体；它只解决「单个模型在 PaperSpace 内不抢用户鼠标/视角」，不是多 AI 并行桌面或隔离层。真实桌面前台仍用 `desktop_lease.json` 单持有者串行。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`。
+
 ## 1. 用户想要什么
 
 在原来“星空剧场”简化后的单输入框网页（`D:\tools\web_ui.html`，`http://192.168.1.10:8081/`）里只说一句话，程序自动：
@@ -22,7 +24,7 @@
 - 服务：`D:\tools\ai_scheduler.py --web`，监听 `0.0.0.0:8081`，Windows 防火墙已有 `Scheduler-8081` 入站允许规则；本机 WLAN IP 为 `192.168.1.10`，局域网访问已验证返回 200。
 - 已存在接口：`/chat`（`async:true` 返回 job）、`/job?id=...`、`/status`、`/mode`（local/cloud）、`/metrics`、`/history`、`/events`、`/log` 等；任务结果通过轮询取回。
 - 现有模型：Ollama `127.0.0.1:11434`，角色模型包括 `qwen2.5-coder-tools:14b`、`qwen2.5:14b-instruct`、`qwen3.5:27b` 等；当前是“一问一答 + 简单桌面工具调度”，没有多 AI 分发、任务图、工人池、结果聚合。
-- 另有 PaperSpace 本机回环 `8077` 实体桥（3D 第二实体）与视频筛选器 `8765`，可后续接，但不是本次 MVP 必需。
+- 另有 PaperSpace 本机回环 `8077` 与视频筛选器 `8765`。PaperSpace 当前 8077 未运行，且只有一个 `ModelEntity g_entity`（无 `entity_id`）；它只做展示/仲裁可视化，**不是多 AI 并行桌面/隔离层**，不用于解决抢桌面。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`。
 
 ### 2.2 已有“能操作电脑”的 AI 和通道
 

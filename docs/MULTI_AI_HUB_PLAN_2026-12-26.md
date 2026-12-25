@@ -5,6 +5,8 @@
 > - `docs/MULTI_AI_HUB_TRAE_2026-12-26.md`
 > - `docs/MULTI_AI_HUB_TAPTAP_2026-12-26.md`
 > - `docs/MULTI_AI_HUB_WORKBUDDY_2026-12-26.md`
+>
+> **2026-12-26 边界校正**：PaperSpace 不是多 AI 并行桌面/隔离层；本机 HEAD `4c8e8c5` 只有一个 `ModelEntity g_entity`（`main.cpp:125`），`/entity/*` 无 `entity_id`，8077 当前未运行；多个 AI 同时打 8077 会抢同一个实体。PaperSpace 仅做展示/仲裁可视化；真桌面前台仍由 `desktop_lease.json` 单持有者串行。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`。
 
 ## 1. 三方共识（直接采用）
 
@@ -67,6 +69,14 @@
 - **API 车道（可并行）**：`ollama_http`、`taptap_cdp`（独立 Edge 9223 profile/tab）、TRAE 文件队列（同仓库串行）。
 - **GUI 车道（全局单租约，串行）**：`win_mcp`（及未来需要前台输入的 `workbuddy_cli`）。SQLite `leases` 表保存持有者 + TTL 90s + 心跳，条件 UPDATE 原子认领；超时回收标 `LEASE_LOST`；动作前记录前台窗口，结束后恢复。
 - **预算**：单 run 示例总预算 50 点；派单前累加，超额停止并返回“需要你点头”，不自动升级到 L2；TRAE 任务始终 `pending_confirm`。
+
+### PaperSpace 的定位（实查边界，2026-12-26 修订）
+
+- **只做展示/仲裁可视化**：只读订阅 hub 的 `task / receipt / lease`，做高亮与回放；不做多 AI 执行或隔离层。
+- **不是并行桌面**：本机 HEAD `4c8e8c5`，`8077` 当前未运行；`main.cpp:125` 只有一个 `ModelEntity g_entity`，`InputSource` 仅 `User/Model`，`CardClaim` 仅 `Free/User/Model`，`/entity/*` 没有 `entity_id`。多个 AI 同时打 8077 是抢同一个实体。
+- **它只解决“单个模型在 PaperSpace 内不抢用户鼠标/视角”**：用户随时可抢回，模型只能在 `Free` 时拿卡（被拒 `phase=blocked`）；WGC 抓真实顶层窗口，指针模式 `SetForegroundWindow` 转发到真桌面，前台键鼠仍只有一份；README 自认 Chromium/Edge 的 `PostMessageW` 基本无效、管理员窗口 UIPI `err=5`、无 IME。
+- **真正的并行与串行**：独立 profile + 独立 CDP 可并行；真桌面前台仍必须由 `desktop_lease.json` 单持有者 + 90s TTL 串行；动作过 `action_contract`，判定归独立 `ui_verdict/web_verdict`；PaperSpace 的 `owner/phase/blocked` 只作观察事实，不作 verdict。
+- 要 N 个模型实体，需先扩 `g_entities[4]` + `entity_id` + 多维 `CardClaim`；聊天窗口输入仍走 CDP。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`。
 
 ## 5. 1–2 天 MVP 推荐顺序（先不接 TapTap/WorkBuddy GUI）
 

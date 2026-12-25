@@ -1,6 +1,8 @@
 # 多 AI 协作中枢 — MVP 设计与落地清单（TRAE 评审，2026-12-26）
 
 > 结论先行：**分工由程序按静态路由表决定，模型只负责打标签和填卡；执行方永远不产 verdict。**
+>
+> **2026-12-26 边界校正**：PaperSpace 不是多 AI 并行桌面/隔离层。本机 HEAD `4c8e8c5` 只有单个 `ModelEntity g_entity`（`main.cpp:125`），`InputSource` 仅 User/Model，`CardClaim` 仅 Free/User/Model，`/entity/*` 无 `entity_id`，8077 当前未运行；多 AI 同时打 8077 是抢同一个实体。它只做展示/仲裁可视化；真桌面前台仍由 `desktop_lease.json` 单持有者 + 90s TTL 串行。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`。
 
 ## 0. 为什么不让模型自己分工
 

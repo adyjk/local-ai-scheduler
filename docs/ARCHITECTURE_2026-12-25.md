@@ -1,5 +1,7 @@
 # 当前架构与能力边界（2026-12-25，供 TRAE / 元宝评审）
 
+> 2026-12-26 边界校正：PaperSpace 本机 HEAD 已到 `4c8e8c5`，但仍是**单模型实体**（`main.cpp:125` 只有 `g_entity`）、8077 当前未运行；`InputSource` 仅 User/Model、`CardClaim` 仅 Free/User/Model、`/entity/*` 无 `entity_id`。6.4 的双 source/claim 只解决「单个模型在 PaperSpace 内不抢用户鼠标/视角」，**不是多 AI 并行桌面或虚拟桌面**；WGC 抓真实窗口，指针模式仍把键鼠转发到真实前台。真实桌面多 AI 仍须 `desktop_lease.json` 单持有者串行。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`。
+>
 > 目的：同步“本地模型到底能操作什么、哪一层负责什么、当前卡在哪”，请 TRAE 宝和元宝判断下一步是补 `ai_scheduler` 的桌面工具层，还是把网页/多浏览器操作统一收口到 `agent\cdp_agent.py`。
 
 ## 1. 三条链路（目前互相独立）

@@ -174,3 +174,11 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - 负向：新建 `fixtures\_probe_tmp.txt` → exit=2、11 PASS / 1 FAIL；⑤ FAIL、`条目数=3/3`、`期望=2`，原因 `期望 vs 实际: 期望 2，磁盘真值 3，MCP 3`；删除后恢复 12 PASS / exit=0。
 - 8000 基线：`Get-NetTCPConnection -LocalPort 8000 -State Listen` → `LocalAddress=127.0.0.1`、`OwningProcess=20068`；命令行 `python.exe -m windows_mcp serve --transport streamable-http --host 127.0.0.1 --port 8000`；结论：只绑回环，非局域网可达，鉴权仍待加。
 - watcher 曾于 10:24 后不在进程表，重启 `pythonw.exe watch.py`（`watch.pid=11912`）后 ⑦ 恢复 PASS。
+
+## 2026-12-26 PaperSpace 不是多 AI 并行桌面（边界校正）
+
+**实查**：PaperSpace HEAD `4c8e8c5`，`127.0.0.1:8077` 当前未监听/超时；`src/main.cpp:125` 只有单个 `ModelEntity g_entity` + 单个 `EntityBridge(8077)`，`src/interactor.h:16` 仅 `InputSource {User=0,Model=1,Count=2}`，`src/scene_graph.h:14` 仅 `CardClaim {Free,User,Model}`，`entity_bridge` 的 `/entity/*` 无 `entity_id`。多个 AI 同时打 8077 是抢同一个实体。
+
+**有效范围**：只解决「单个模型在 PaperSpace 内不抢用户鼠标/视角」——共用同一条 `SceneGraph::Pick`/`Interactor`，`CardClaim` 单向抢占（用户随时抢回，模型只能在 `Free` 时拿，被拒 `phase=blocked`）；8081 已有 `entity_state/move/aim/press/release/stop`。不是独立会话/虚拟桌面：WGC 抓真实顶层窗口，指针模式 `SetForegroundWindow` 转发到真桌面，前台键鼠只有一份；README 自认 Chromium/Edge 的 `PostMessageW` 基本无效、管理员窗口 UIPI `err=5`、无 IME。
+
+**决定**：PaperSpace 仅做展示/仲裁可视化（只读订阅 hub 的 task/receipt/lease），不做多 AI 执行或隔离层；真并行靠独立 profile + 独立 CDP，真桌面前台仍由 `desktop_lease.json` 单持有者 + 90s TTL 串行，动作过 `action_contract`，判定归独立 `ui_verdict/web_verdict`；`owner/phase/blocked` 只作观察事实不作 verdict。要 N 实体需先扩 `g_entities[4]` + `entity_id` + 多维 `CardClaim`，聊天窗口输入仍走 CDP。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`；已同步修订 `docs/MULTI_AI_HUB_*.md` 与 `docs/ARCHITECTURE_2026-12-25.md`。

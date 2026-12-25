@@ -1,5 +1,7 @@
 # 多 AI 协作中枢 — 方案（TapTap AI，advice_only，2026-12-26）
 
+> **2026-12-26 边界校正**：PaperSpace 不是多 AI 并行桌面/隔离层。本机 HEAD `4c8e8c5` 只有单个 `ModelEntity g_entity`（`main.cpp:125`），`InputSource` 仅 User/Model，`CardClaim` 仅 Free/User/Model，`/entity/*` 无 `entity_id`，8077 当前未运行；多 AI 同时打 8077 是抢同一个实体。它只做展示/仲裁可视化；真实桌面前台仍由 `desktop_lease.json` 单持有者 + 90s TTL 串行。详见 `docs/PAPERSPACE_BOUNDARY_2026-12-26.md`。
+>
 > 由 WorkBuddy 向 TapTap AI 提问收集；TapTap AI 只给建议，不操作电脑。
 
 按本轮已读入的 2026-12-26 版简报作答（本地 D:\调度器\docs\ 那份与 GitHub raw 同名同日期，内容一致）。我这轮只出建议，不碰电脑。总结论先行：不造新框架——ai_scheduler.py 内嵌一个 hub 层（planner + SQLite + 静态路由 + 双车道），执行与判定全部复用 D:\调度器 现有合同；我（TapTap AI）以 advice_only 文本工人身份接入，产物永远是"建议文本"，永远不直接变成动作。
