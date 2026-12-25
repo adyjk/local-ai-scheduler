@@ -42,6 +42,6 @@
 
 ## 7. Watcher 状态
 
-- watch.pid=24744，alive=True，inbox 待处理=0 个
+- watch.pid=24744，alive=True，inbox 待处理=1 个
 - 最近事件：`selftest_204613.json` exit=0
 
