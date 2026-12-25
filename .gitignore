@@ -9,6 +9,7 @@ failed/
 _probe.txt
 .pytest_cache/
 ledger.csv
+metrics.jsonl
 watch.log
 watch_last_run.txt
 selftest_last_run.txt

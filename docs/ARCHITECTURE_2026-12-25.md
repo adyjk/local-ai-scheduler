@@ -121,3 +121,14 @@
   - 双源：默认布局下用户悬停 card7（蓝框）与模型悬停 card4（紫框，cloud）同屏同时亮；selftest 日志同时出现 `[pick] src=user card=7` 与 `[pick] src=model card=0`。
   - 抢占：用户按住 card7 时模型 `/entity/aim 7` + `/entity/press` → `[claim] deny card=7 by=model reason=user-held`、phase=blocked，模型再移动自身到 (0.830,0.950,1.950) 时 card7 坐标保持 (0.322,0.238,2.373) 不变；模型 release 后 phase 回 aiming。
 - 仍未做：模型单击/双击/滚动/键入等卡内动作（`act`）未接入真实窗口（需 CDP/PostMessage 分流）；指针模式仍保留第二处 `SceneGraph::Pick` 调用（给卡内窗口转发鼠标坐标，非交互状态机）；指针模式 Ctrl+滚轮缩放未走 `TrySetScale` 闸门。
+
+## 7. 任务卡合同 v1、失败原因码与基线埋点（2026-12-25 16:40）
+
+- 目的：按 TRAE/元宝会诊定下的顺序，先补可验证性的地基——任务卡 schema、固定失败码、改造前基线；本轮不做验收器隔离/patch 门禁/checkout 动作。
+- 新增 `task_card.py`：`validate_card()` + `TASK_CARD_SCHEMA`（v1）。旧卡默认 `schema_version=1.0`、`check=line_count`；未知字段/类型错误/缺必填 → `CARD_INVALID`（UNVERIFIABLE/exit 3）；未知 check → `CHECK_UNKNOWN`（UNVERIFIABLE/exit 3）。现有 22 张卡全部通过 schema。
+- 新增 `failure_codes.py`：25 个固定原因码，带 `layer(card/guard/execute/verify/env)` 与 `retryable`；`run_task.py` 所有退出分支写码并打印 `原因码 : <CODE>`。
+- 新增 `telemetry.py`：`record()` 写 `ledger.csv` 后追加 `metrics.jsonl` 一行 `baseline.event.v1`，字段含 `failure_code/layer/retryable/duration_ms/attempt/retry_count/source/claimed/false_green/manual_takeover/card_sha256`。`ledger.csv` 保持旧表头。
+- 新增 `baseline.py`：读 `metrics.jsonl` + 历史 `ledger.csv`；默认排除 `selftest`；输出成功率、处理成功率、假绿率、人工接管率、平均/P50/P95 耗时、平均重试、失败码/层分布、按 check 拆分；`--json` 供机器读。
+- 历史基线（`ledger.csv` 排除 selftest 命名行，791 条）：PASS 518 / FAIL 108 / REFUSED 104 / UNVERIFIABLE 61，成功率 65.49%，处理成功率 82.75%；旧台账无 source/失败码/耗时/假绿，结构化基线从下一次真实 watch 任务开始累积。
+- 接入：`watch.py` 子进程注入 `SCHEDULER_SOURCE=watch`（已重启，PID 24744）；`selftest.py` 注入 `SCHEDULER_SOURCE=selftest`，新增 ⑬ 坏卡、⑭ 失败码+metrics+baseline 两条判据。实跑 **14 PASS / 0 FAIL / exit=0**。
+- 文档：`docs/TASK_CARD_AND_BASELINE_2026-12-25.md`（字段表、失败码表、事件字段、指标口径、历史基线）。

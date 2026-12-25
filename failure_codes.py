@@ -1,0 +1,56 @@
+"""失败原因码表（唯一来源）。
+
+规则：
+- 调度器/执行器/校验层只允许产出本表里的码，不允许自由文本当码；
+- layer 标明责任层：card=规划/任务卡，guard=权限护栏，execute=执行，verify=校验，env=环境；
+- retryable 只表示“机器可以原样重试”，不代表应该无限重试；
+- 后续自我提炼/重试策略以本表为准，新增码必须同时更新这里和文档。
+"""
+
+FAILURE_CODES = {
+    # code: (layer, retryable, 说明)
+    "OK": ("none", False, "通过，无失败"),
+    "CARD_INVALID": ("card", False, "任务卡不符合 schema v1（JSON 损坏、缺字段、类型错、未知字段）"),
+    "CHECK_UNKNOWN": ("card", False, "check 不在已支持列表，无法验收"),
+
+    "POLICY_ERROR": ("guard", False, "policy.json 读取/解析失败，按 fail-closed 拒绝"),
+    "PATH_DENIED": ("guard", False, "路径不在 allow_read / allow_write 白名单"),
+    "DOMAIN_DENIED": ("guard", False, "URL 域名不在 allow_domains 白名单"),
+
+    "TARGET_NOT_FOUND": ("verify", False, "目标文件/目录不存在，本地真值为空"),
+    "MCP_TOOL_MISSING": ("env", False, "MCP 工具表缺少所需工具（shell / Screenshot）"),
+    "MCP_TIMEOUT": ("execute", True, "MCP 调用超时"),
+    "MCP_BAD_RESPONSE": ("execute", True, "MCP 回复无法解析或不是预期格式"),
+    "BACKREAD_MISMATCH": ("verify", False, "MCP 读回与本地独立复算不一致"),
+    "EXPECT_MISMATCH": ("verify", False, "实测结果不符合任务卡里的 expect/判据"),
+    "VERIFY_FAIL": ("verify", False, "通用校验失败（网页 oracle 等）"),
+
+    "WRITE_VERIFY_MISMATCH": ("verify", False, "写入后本地读回 SHA-256 或 MCP 写入回复不符"),
+    "IMAGE_MISSING": ("execute", True, "Screenshot 返回内容里没有 image"),
+    "IMAGE_DECODE_FAILED": ("execute", True, "Screenshot base64 解码失败"),
+    "IMAGE_INVALID": ("verify", False, "PNG 结构/体积/签名/IHDR 不合法"),
+    "IMAGE_SIZE_MISMATCH": ("verify", False, "PNG 尺寸与 MCP 自报或 WMI 当前分辨率不一致"),
+
+    "AGENT_TIMEOUT": ("execute", True, "cdp_agent 子进程超时"),
+    "AGENT_START_FAILED": ("env", True, "cdp_agent 子进程无法启动"),
+    "AGENT_BAD_OUTPUT": ("execute", True, "cdp_agent stdout 无法解析为 JSON"),
+    "AGENT_REFUSED": ("guard", False, "cdp_agent 因策略/域名/动作白名单拒绝"),
+    "AGENT_UNVERIFIABLE": ("verify", True, "cdp_agent 返回 UNVERIFIABLE（页面未加载等）"),
+
+    "VERIFY_UNVERIFIABLE": ("verify", False, "校验层无法判定（证据缺失/无法复算）"),
+    "UNEXPECTED_ERROR": ("env", True, "未捕获异常或进程级异常退出"),
+}
+
+
+def describe(code):
+    """返回 {code, layer, retryable, desc}；None 视为 OK。"""
+    key = "OK" if not code else str(code)
+    if key not in FAILURE_CODES:
+        return {"code": key, "layer": "env", "retryable": False,
+                "desc": "未登记的原因码（请补进 failure_codes.py）"}
+    layer, retryable, desc = FAILURE_CODES[key]
+    return {"code": key, "layer": layer, "retryable": retryable, "desc": desc}
+
+
+def is_known(code):
+    return (not code) or str(code) in FAILURE_CODES

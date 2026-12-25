@@ -38,9 +38,10 @@ def post(payload, timeout=30):
 def run_card(card):
     """真实子进程跑 run_task.py，只认进程退出码和 stdout。"""
     p = os.path.join(BASE, "tasks", card)
+    env = dict(os.environ, SCHEDULER_SOURCE="selftest")
     r = subprocess.run([sys.executable, "-X", "utf8", RUN, p],
                        capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", cwd=BASE, timeout=180)
+                       errors="replace", cwd=BASE, timeout=180, env=env)
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 def field(out, key):
@@ -551,6 +552,69 @@ def c12():
           out.strip()], "%dx%d %dB" % (w, h, size),
          "exit=%d %dx%d %dB declared=%s wmi=%s" % (rc, w, h, size, declared_s, wmi_s))
 
+# ---------- ⑬ 任务卡 schema 反例：未知字段 -> CARD_INVALID / UNVERIFIABLE / 退出 3 ----------
+def run_spec(path):
+    env = dict(os.environ, SCHEDULER_SOURCE="selftest")
+    r = subprocess.run([sys.executable, "-X", "utf8", RUN, path],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", cwd=BASE, timeout=180, env=env)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+def c13():
+    p = os.path.join(BASE, "sandbox", "selftest_bad_card.json")
+    card = {"id": "selftest-bad-card", "file": "D:\\调度器\\sandbox\\x.txt",
+            "check": "line_count", "typo_field": 1}
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(card, f, ensure_ascii=False)
+    rc, out = run_spec(p)
+    v, code = field(out, "判定"), field(out, "原因码")
+    ok = (rc == 3 and v == "UNVERIFIABLE" and code == "CARD_INVALID"
+          and "schema v1" in out and "typo_field" in out)
+    emit("⑬", "坏卡（未知字段）-> CARD_INVALID/退 3", ok,
+         ["exit=%d  判定=%s  原因码=%s" % (rc, v, code), out.strip()],
+         code, "exit=%d %s %s" % (rc, v, code))
+
+# ---------- ⑭ 失败码 + 结构化埋点 + 基线统计可读 ----------
+def c14():
+    rc, out = run_card("b.json")
+    v, code = field(out, "判定"), field(out, "原因码")
+    ev = None
+    met = os.path.join(BASE, "metrics.jsonl")
+    if os.path.isfile(met):
+        for ln in reversed(open(met, encoding="utf-8", errors="replace").read().splitlines()):
+            try:
+                d = json.loads(ln)
+            except Exception:
+                continue
+            if d.get("task") == "lines-missing" and d.get("source") == "selftest":
+                ev = d
+                break
+    bj, berr = None, ""
+    try:
+        r = subprocess.run([sys.executable, "-X", "utf8", os.path.join(BASE, "baseline.py"), "--json", "--all"],
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", cwd=BASE, timeout=60)
+        bj = json.loads(r.stdout)
+    except Exception as e:
+        berr = repr(e)
+    ev_ok = bool(ev) and (ev.get("schema") == "baseline.event.v1"
+                          and ev.get("failure_code") == "TARGET_NOT_FOUND"
+                          and ev.get("layer") == "verify"
+                          and ev.get("retryable") is False
+                          and float(ev.get("duration_ms", -1)) >= 0
+                          and len(ev.get("card_sha256", "")) == 64
+                          and ev.get("check") == "line_count")
+    base_ok = bool(bj) and bj.get("events", {}).get("total", 0) >= 1 and \
+        bj.get("events", {}).get("failure_codes", {}).get("TARGET_NOT_FOUND", 0) >= 1
+    ok = rc == 2 and v == "FAIL" and code == "TARGET_NOT_FOUND" and ev_ok and base_ok
+    emit("⑭", "失败码+metrics+baseline 可读", ok,
+         ["exit=%d 判定=%s 原因码=%s" % (rc, v, code),
+          "event=%s" % json.dumps(ev, ensure_ascii=False)[:500],
+          "baseline.events.total=%s failure_codes=%s err=%s" % (
+              (bj or {}).get("events", {}).get("total"), (bj or {}).get("events", {}).get("failure_codes"), berr or "（无）"),
+          out.strip()],
+         code, "exit=%d ev=%s base=%s" % (rc, ev_ok, base_ok))
+
 # ---------- 汇总 ----------
 def pad(s, n):
     w = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
@@ -559,7 +623,7 @@ def pad(s, n):
 def main():
     c1(); c2(); c3(); c4()
     cmp_card("⑤", "d.json 条目数相等", "d.json", "条目数")
-    c6(); c7(); c8(); c9(); c10(); c11(); c12()
+    c6(); c7(); c8(); c9(); c10(); c11(); c12(); c13(); c14()
 
     print("\n" + "=" * 88)
     print(pad("序号", 6) + pad("判据", 32) + pad("结果", 8) + "实测")

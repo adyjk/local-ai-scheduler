@@ -2,10 +2,16 @@ import json, sys, csv, os, re, subprocess, urllib.request, urllib.error, base64,
 from ctypes import wintypes
 from datetime import datetime
 
+from task_card import validate_card, CardError, card_sha256
+import failure_codes
+import telemetry
+
 MCP = "http://127.0.0.1:8000/mcp"
 BASE = os.path.dirname(os.path.abspath(__file__))
 LEDGER = os.path.join(BASE, "ledger.csv")
 SID = {"v": None}
+START = time.perf_counter()
+CTX = {"task": "", "check": "", "file": "", "card_sha": "", "event_written": False}
 
 def post(payload, timeout=90):
     h = {"Content-Type": "application/json",
@@ -80,7 +86,10 @@ CHECKS = {
     "dir_count":  (ps_dir_count,  py_dir_count,  os.path.isdir),
 }
 
-def record(tid, path, truth, mcp, verdict):
+def record(tid, path, truth, mcp, verdict, code=None, claimed=None, executor="run_task"):
+    v = str(verdict or "").upper()
+    if v != "PASS" and not code:
+        code = "UNEXPECTED_ERROR"
     new = not os.path.exists(LEDGER)
     with open(LEDGER, "a", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
@@ -88,6 +97,16 @@ def record(tid, path, truth, mcp, verdict):
             w.writerow(["ts", "task", "file", "truth", "mcp", "verdict"])
         w.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), tid, path,
                     truth, mcp[:300].replace("\n", " "), verdict])
+    try:
+        telemetry.emit(task=tid, file=path, check=CTX.get("check", ""), verdict=v,
+                       code=code, duration_ms=telemetry.elapsed_ms(START),
+                       truth=truth, detail=mcp, executor=executor,
+                       claimed=claimed, card_sha=CTX.get("card_sha", ""))
+    except Exception as e:
+        print("埋点失败:", e)
+    CTX["event_written"] = True
+    meta = failure_codes.describe("OK" if v == "PASS" else code)
+    print("原因码  : %s" % meta["code"])
 
 POLICY = os.path.join(BASE, "policy.json")
 
@@ -130,7 +149,7 @@ def run_write(tid, path, content):
         print("校验    : write_file")
         print("判定    : FAIL")
         print("原因    : 读取 policy.json 失败，拒绝写入：%s" % e)
-        record(tid, path, "", "policy error: %s" % e, "FAIL")
+        record(tid, path, "", "policy error: %s" % e, "FAIL", code="POLICY_ERROR")
         sys.exit(2)
 
     if not within_roots(path, roots):
@@ -140,7 +159,7 @@ def run_write(tid, path, content):
         print("白名单  :", roots)
         print("MCP 调用: 0（路径越界，门内不接触执行层）")
         print("判定    : REFUSED")
-        record(tid, path, "", "REFUSED: path outside allow_write", "REFUSED")
+        record(tid, path, "", "REFUSED: path outside allow_write", "REFUSED", code="PATH_DENIED")
         sys.exit(3)
 
     expected = str(content).encode("utf-8")
@@ -178,7 +197,9 @@ def run_write(tid, path, content):
     print("期望HASH:", exp_hash)
     print("判定    :", "PASS" if ok else "FAIL")
 
-    record(tid, path, len(data) if data is not None else 0, reply, "PASS" if ok else "FAIL")
+    record(tid, path, len(data) if data is not None else 0, reply,
+           "PASS" if ok else "FAIL",
+           code=None if ok else "WRITE_VERIFY_MISMATCH")
     sys.exit(0 if ok else 2)
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
@@ -297,6 +318,17 @@ def verify_png(path, declared=None):
         info["verdict"] = "PASS"
     return (info["verdict"] == "PASS"), info
 
+def png_failure_code(info):
+    """把 PNG 校验的 FAIL/UNVERIFIABLE 映射到固定失败码。"""
+    if info["verdict"] == "PASS":
+        return None
+    if info["verdict"] == "UNVERIFIABLE":
+        return "VERIFY_UNVERIFIABLE"
+    reasons = " ".join(info.get("reasons", []))
+    if "declared" in reasons or "WMI" in reasons:
+        return "IMAGE_SIZE_MISMATCH"
+    return "IMAGE_INVALID"
+
 def print_png_info(info):
     declared = info["declared"]
     print("MCP自报  :", "%dx%d" % declared if declared else "（未提供）")
@@ -328,7 +360,7 @@ def run_screenshot(tid, path):
         print("校验    : screenshot")
         print("判定    : FAIL")
         print("原因    : 读取 policy.json 失败，拒绝写入：%s" % e)
-        record(tid, path, "", "policy error: %s" % e, "FAIL")
+        record(tid, path, "", "policy error: %s" % e, "FAIL", code="POLICY_ERROR")
         sys.exit(2)
 
     if not within_roots(path, roots):
@@ -338,7 +370,7 @@ def run_screenshot(tid, path):
         print("白名单  :", roots)
         print("MCP 调用: 0（路径越界，门内不接触执行层）")
         print("判定    : REFUSED")
-        record(tid, path, "", "REFUSED: path outside allow_write", "REFUSED")
+        record(tid, path, "", "REFUSED: path outside allow_write", "REFUSED", code="PATH_DENIED")
         sys.exit(3)
 
     post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -356,7 +388,7 @@ def run_screenshot(tid, path):
         print("校验    : screenshot")
         print("判定    : FAIL")
         print("原因    : MCP 工具表里没有 Screenshot")
-        record(tid, path, "", "no Screenshot tool", "FAIL")
+        record(tid, path, "", "no Screenshot tool", "FAIL", code="MCP_TOOL_MISSING")
         sys.exit(2)
 
     t0 = time.time()
@@ -373,7 +405,7 @@ def run_screenshot(tid, path):
         print("MCP 工具:", shot)
         print("判定    : FAIL")
         print("原因    : 返回值没有 image content：%s" % (texts or "（空）"))
-        record(tid, path, "", "no image content: " + texts, "FAIL")
+        record(tid, path, "", "no image content: " + texts, "FAIL", code="IMAGE_MISSING")
         sys.exit(2)
 
     try:
@@ -384,7 +416,7 @@ def run_screenshot(tid, path):
         print("校验    : screenshot")
         print("判定    : FAIL")
         print("原因    : image base64 解码失败：%s" % e)
-        record(tid, path, "", "base64 decode failed: %s" % e, "FAIL")
+        record(tid, path, "", "base64 decode failed: %s" % e, "FAIL", code="IMAGE_DECODE_FAILED")
         sys.exit(2)
 
     parent = os.path.dirname(os.path.abspath(path))
@@ -409,7 +441,7 @@ def run_screenshot(tid, path):
     print("判定    :", info["verdict"])
     record(tid, path, "%dx%d %d" % (info["width"], info["height"], info["size"]),
            "mime=%s bytes=%d call=%.3fs" % (img.get("mimeType", ""), info["size"], elapsed),
-           info["verdict"])
+           info["verdict"], code=png_failure_code(info))
     sys.exit(0 if info["verdict"] == "PASS" else (2 if info["verdict"] == "FAIL" else 3))
 
 def run_web_check(tid, spec, flag, spec_path):
@@ -430,7 +462,7 @@ def run_web_check(tid, spec, flag, spec_path):
             print("校验    :", mode)
             print("判定    : FAIL")
             print("原因    : 读取 policy.json 失败，拒绝执行：%s" % e)
-            record(tid, path, "", "policy error: %s" % e, "FAIL")
+            record(tid, path, "", "policy error: %s" % e, "FAIL", code="POLICY_ERROR")
             sys.exit(2)
         if not within_roots(path, roots):
             print("任务    :", tid)
@@ -439,7 +471,7 @@ def run_web_check(tid, spec, flag, spec_path):
             print("白名单  :", roots)
             print("MCP 调用: 0（路径越界，门内不接触执行层）")
             print("判定    : REFUSED")
-            record(tid, path, "", "REFUSED: web path outside allow_read", "REFUSED")
+            record(tid, path, "", "REFUSED: web path outside allow_read", "REFUSED", code="PATH_DENIED")
             sys.exit(3)
 
     agent_py = os.path.join(BASE, "agent", "cdp_agent.py")
@@ -458,12 +490,13 @@ def run_web_check(tid, spec, flag, spec_path):
     except subprocess.TimeoutExpired:
         print("判定    : UNVERIFIABLE")
         print("原因    : agent 超时 110s，已按超时处理（非 FAIL）")
-        record(tid, path, expect, "agent timeout 110s", "UNVERIFIABLE")
+        record(tid, path, expect, "agent timeout 110s", "UNVERIFIABLE", code="AGENT_TIMEOUT")
         sys.exit(3)
     except Exception as e:
         print("判定    : UNVERIFIABLE")
         print("原因    : 子进程启动失败：%r" % (e,))
-        record(tid, path, expect, "subprocess error: %r" % (e,), "UNVERIFIABLE")
+        record(tid, path, expect, "subprocess error: %r" % (e,), "UNVERIFIABLE",
+               code="AGENT_START_FAILED")
         sys.exit(3)
     elapsed = time.time() - t0
     if r.stderr.strip():
@@ -482,19 +515,25 @@ def run_web_check(tid, spec, flag, spec_path):
         print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
         print("原因    : 无法解析 agent stdout 最后一行 JSON")
         print("判定    : UNVERIFIABLE")
-        record(tid, path, expect, "bad agent stdout: %s" % (r.stdout or "")[-120:], "UNVERIFIABLE")
+        record(tid, path, expect, "bad agent stdout: %s" % (r.stdout or "")[-120:],
+               "UNVERIFIABLE", code="AGENT_BAD_OUTPUT")
         sys.exit(3)
     if data.get("status") == "REFUSED":
         print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
-        print("原因    :", data.get("error") or data.get("reason") or data)
+        reason = str(data.get("error") or data.get("reason") or data)
+        print("原因    :", reason)
         print("判定    : REFUSED")
-        record(tid, path, expect, data.get("error") or "REFUSED", "REFUSED")
+        low = reason.lower()
+        code = "DOMAIN_DENIED" if ("domain" in low or "allow_domains" in low or "blocked" in low) else "AGENT_REFUSED"
+        record(tid, path, expect, reason or "REFUSED", "REFUSED", code=code, claimed="REFUSED")
         sys.exit(3)
     if r.returncode == 3 or data.get("status") == "UNVERIFIABLE":
         print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
         print("原因    :", data.get("error") or data.get("reason") or data)
         print("判定    : UNVERIFIABLE")
-        record(tid, path, expect, "agent UNVERIFIABLE: %s" % (data.get("error") or data), "UNVERIFIABLE")
+        record(tid, path, expect, "agent UNVERIFIABLE: %s" % (data.get("error") or data),
+               "UNVERIFIABLE", code="AGENT_UNVERIFIABLE",
+               claimed=data.get("status") or "UNVERIFIABLE")
         sys.exit(3)
 
     oracle = spec.get("oracle", "exact")
@@ -520,13 +559,47 @@ def run_web_check(tid, spec, flag, spec_path):
     ledger_val = got
     if oracle == "pagination":
         ledger_val = "%s; %s" % (pick_txt, data.get("reason") or got)
-    record(tid, path, expect, ledger_val, "PASS" if ok else "FAIL")
+    fail_code = None
+    if not ok:
+        fail_code = "EXPECT_MISMATCH" if oracle == "exact" else "VERIFY_FAIL"
+    record(tid, path, expect, ledger_val, "PASS" if ok else "FAIL",
+           code=fail_code, claimed=data.get("status"))
     sys.exit(0 if ok else 2)
 
+def card_invalid_exit(raw, spec_path, msg):
+    """任务卡不合规：一律 UNVERIFIABLE + CARD_INVALID，不进入执行层。"""
+    if not isinstance(raw, dict):
+        raw = {}
+    tid = raw.get("id") if isinstance(raw.get("id"), str) and raw.get("id") else os.path.basename(spec_path)
+    check = raw.get("check", "") if isinstance(raw.get("check"), str) else ""
+    path = raw.get("file") or raw.get("url") or spec_path
+    CTX.update(task=tid, check=check, file=path, card_sha="")
+    print("任务    :", tid)
+    print("文件    :", path)
+    print("校验    :", check or "（未声明）")
+    print("判定    : UNVERIFIABLE")
+    print("原因    : 任务卡不符合 schema v1：%s" % msg)
+    record(tid, path, "", "schema error: %s" % msg, "UNVERIFIABLE", code="CARD_INVALID")
+    sys.exit(3)
+
+
 def main():
-    spec = json.load(open(sys.argv[1], encoding="utf-8"))
+    spec_path = sys.argv[1]
+    try:
+        with open(spec_path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception as e:
+        card_invalid_exit({}, spec_path, "JSON 读取/解析失败：%s" % e)
+        return
+    try:
+        spec = validate_card(raw)
+    except CardError as e:
+        card_invalid_exit(raw, spec_path, str(e))
+        return
+
     tid, path = spec["id"], spec.get("file") or spec.get("url", "")
-    check = spec.get("check", "line_count")
+    check = spec["check"]
+    CTX.update(task=tid, check=check, file=path, card_sha=card_sha256(spec))
 
     if check == "write_file":
         run_write(tid, path, spec.get("content", ""))
@@ -552,7 +625,7 @@ def main():
         print("磁盘真值: （未知 check 类型，无法复算）")
         print("MCP 回复: （未查询，拒绝在无法复算时采信 MCP）")
         print("判定    : UNVERIFIABLE")
-        record(tid, path, "", "unknown check: " + check, "unverifiable")
+        record(tid, path, "", "unknown check: " + check, "unverifiable", code="CHECK_UNKNOWN")
         sys.exit(3)
 
     # 读护栏：动手前先比对 policy.json 的 allow_read；越界直接 REFUSED，MCP 调用 0
@@ -564,7 +637,7 @@ def main():
         print("校验    :", check)
         print("判定    : FAIL")
         print("原因    : 读取 policy.json 失败，拒绝读取：%s" % e)
-        record(tid, path, "", "policy error: %s" % e, "FAIL")
+        record(tid, path, "", "policy error: %s" % e, "FAIL", code="POLICY_ERROR")
         sys.exit(2)
 
     if not within_roots(path, roots):
@@ -574,7 +647,7 @@ def main():
         print("白名单  :", roots)
         print("MCP 调用: 0（路径越界，门内不接触执行层）")
         print("判定    : REFUSED")
-        record(tid, path, "", "REFUSED: path outside allow_read", "REFUSED")
+        record(tid, path, "", "REFUSED: path outside allow_read", "REFUSED", code="PATH_DENIED")
         sys.exit(3)
 
     ps_fn, py_fn, is_ok_path = CHECKS[check]
@@ -587,7 +660,13 @@ def main():
                   "params": {}})["result"]["tools"]
     tool = next((t["name"] for t in tools if "shell" in t["name"].lower()), None)
     if not tool:
-        sys.exit("没有 shell 工具：%s" % [t["name"] for t in tools])
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    :", check)
+        print("判定    : FAIL")
+        print("原因    : 没有 shell 工具：%s" % [t["name"] for t in tools])
+        record(tid, path, "", "no shell tool", "FAIL", code="MCP_TOOL_MISSING")
+        sys.exit(2)
 
     resp = resp_of(call(tool, {"command": ps_fn(path)}))
 
@@ -626,10 +705,51 @@ def main():
     elif not ok and truth is not None and got != truth:
         print("原因    : MCP 与磁盘真值不一致: 磁盘真值 %s，MCP %s" % (truth, resp[:100]))
 
-    record(tid, path, "" if truth is None else truth, resp, "PASS" if ok else "FAIL")
+    record(tid, path, "" if truth is None else truth, resp, "PASS" if ok else "FAIL",
+           code=read_failure_code(truth, got, expected))
     sys.exit(0 if ok else 2)
+
+
+def read_failure_code(truth, got, expected):
+    if truth is None:
+        return "TARGET_NOT_FOUND"
+    if got is None:
+        return "MCP_BAD_RESPONSE"
+    if got != truth:
+        return "BACKREAD_MISMATCH"
+    if expected is not None and str(truth) != str(expected):
+        return "EXPECT_MISMATCH"
+    return "VERIFY_FAIL"
+
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--verify-png":
         sys.exit(verify_png_cli(sys.argv[2]))
-    main()
+    try:
+        main()
+    except SystemExit as e:
+        if not CTX.get("event_written"):
+            raw_code = e.code
+            is_int = isinstance(raw_code, int) or raw_code is None
+            verdict = "PASS" if raw_code in (0, None) else ("UNVERIFIABLE" if raw_code == 3 else "FAIL")
+            msg = "" if raw_code is None else str(raw_code)
+            if "HTTP" in msg or "工具报错" in msg or "响应不是 JSON" in msg:
+                code = "MCP_BAD_RESPONSE"
+            elif "没有 shell 工具" in msg or "MCP 工具表" in msg:
+                code = "MCP_TOOL_MISSING"
+            elif "超时" in msg or "timed out" in msg.lower():
+                code = "MCP_TIMEOUT"
+            else:
+                code = "UNEXPECTED_ERROR"
+            print("判定    :", verdict)
+            print("原因    :", msg or "进程提前退出")
+            record(CTX.get("task") or os.path.basename(sys.argv[1]), CTX.get("file", ""),
+                   "", msg, verdict, code=code if verdict != "PASS" else None)
+        raise
+    except Exception as e:
+        if not CTX.get("event_written"):
+            print("判定    : FAIL")
+            print("原因    : 未捕获异常：%r" % (e,))
+            record(CTX.get("task") or os.path.basename(sys.argv[1]), CTX.get("file", ""),
+                   "", "uncaught: %r" % (e,), "FAIL", code="UNEXPECTED_ERROR")
+        raise

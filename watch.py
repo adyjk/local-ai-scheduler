@@ -17,9 +17,10 @@ def log(s):
 
 def handle(p):
     name = os.path.basename(p)
+    env = dict(os.environ, SCHEDULER_SOURCE="watch")
     r = subprocess.run(
         [sys.executable, "-X", "utf8", os.path.join(BASE, "run_task.py"), p],
-        capture_output=True, text=True, encoding="utf-8", errors="replace")
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     out = (r.stdout or "") + (r.stderr or "")
     log("[%s] exit=%d" % (name, r.returncode))
     for ln in out.strip().splitlines():

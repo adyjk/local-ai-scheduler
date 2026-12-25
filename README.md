@@ -102,17 +102,26 @@ echo exit=$LASTEXITCODE
 - 白名单内写入：经 MCP PowerShell 以原始字节写入，再本地读回计算 SHA-256 与期望内容比对，PASS 退出 0。
 - LF 反证夹具：`fixtures/lf_only.txt`（`.gitattributes` 标记 `fixtures/** -text` 防止换行转换）配 `tasks/c_lf.json`；selftest ④ 同时跑 `c.json`（CRLF：旧读法 64 / 新读法 67，实际夹具为仓库外 `D:\索引\data\outbox\FIRST-JOB.md`）与 `c_lf.json`（LF：30/30）。`.gitattributes` 已加 `* text=auto eol=lf`，仓库文本统一 LF；`fixtures/` 保持原始字节。
 
+### 任务卡合同 v1 / 失败码 / 基线（2026-12-25 16:40）
+
+- `task_card.py`：`validate_card()` 校验任务卡 schema v1（未知字段报错、条件必填、类型检查）；坏卡 → `CARD_INVALID` / `UNVERIFIABLE` / exit 3；未知 check → `CHECK_UNKNOWN` / exit 3。完整字段和 JSON Schema 见 `docs/TASK_CARD_AND_BASELINE_2026-12-25.md`。
+- `failure_codes.py`：固定失败原因码表（code / layer / retryable / 说明）；`run_task.py` 每个分支都带原因码，并在判定后打印 `原因码  : <CODE>`。
+- `telemetry.py` → `metrics.jsonl`：每次 `run_task.py` 结束追加一条 `baseline.event.v1` 事件，含失败码、耗时、重试、`source`、`claimed`、`false_green`、`manual_takeover`、`card_sha256`；`ledger.csv` 旧表头不变。
+- `baseline.py`：`python baseline.py [--json] [--all] [--legacy-only]`；默认排除 `source=selftest`，输出成功率、处理成功率、假绿率、人工接管率、耗时 P50/P95、失败码/责任层分布和按 check 拆分。历史台账基线（791 条，排除 selftest 命名行）：成功率 65.49%、处理成功率 82.75%。
+- `selftest.py` 新增 ⑬（坏卡 `CARD_INVALID`）与 ⑭（失败码 + `metrics.jsonl` + `baseline.py --json` 可读）；本地实跑 **14 绿 / 0 红，exit=0**。
+- `watch.py` 以 `SCHEDULER_SOURCE=watch` 调 `run_task.py`；本轮已重启 watcher（新 PID=24744）。
+
 ## 当前状态（2026-12-25 12:56）
 
-- `watch.py` 后台常驻（`watch.pid` 记录 PID，本轮重启后 PID=11912），已实测正向/反向任务自动归档。
+- `watch.py` 后台常驻（`watch.pid` 记录 PID，最新重启后 PID=24744），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`；最新 EOL 归一化提交 `8be2ead` CI #24 success。
 - 8000 绑定实测：`127.0.0.1:8000`（python windows-mcp `--host 127.0.0.1 --port 8000`，非 `0.0.0.0`）；仍未鉴权，token/ACL 收口待做。
-- `run_task.py` SHA256：`8D186358FA839660470C8C7E2B7AF416DCD5010F0ED21A67BEA64B18A56F5A28`（新增 `expect` 强校验）。
+- `run_task.py` SHA256：`B5844F541EF2C575AA3F1CDB107BA0DE055A5ECDFB5CD1A1317383CF5F6358C7`（schema 校验 + 失败码 + metrics 埋点）。
 - `agent\cdp_agent.py` SHA256：`9AAA9578299ED9E6DF9E41510C415208DBA8AC39D5208F231BBC958F68F6CDB5`。
 - `policy.json` SHA256：`A844641AAF80856A9ED4BCBD1E45F26662B010012A6AA0396328F112D252F5A2`。
 - `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
-- `selftest.py` SHA256：`EB724A42E237502445658D32F88DF8AA794EA5B59904CFDFA5A475238AC9BEB4`（⑤ 改读 `expect` 并显示“双测一致”）。
-- `python selftest.py` 结果：**12 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
+- `selftest.py` SHA256：`118A37A150E204231EBA5E1D9F24434E49961937EE35085D4D38F6036C6FC3D4`（新增 ⑬ 坏卡 CARD_INVALID、⑭ 失败码+metrics+baseline）。
+- `python selftest.py` 结果：**14 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |
 |---|---|---|---|
