@@ -1,0 +1,13 @@
+{
+  "id": "web-bing-p2-no-pager",
+  "check": "web_act",
+  "url": "https://cn.bing.com/",
+  "query": "本地模型操作网页",
+  "goal": "翻到下一页，并把第二页的全部结果标题交出来",
+  "oracle": "pagination",
+  "out": "D:\\调度器\\sandbox\\bing_p2_no_pager.json",
+  "min_titles": 5,
+  "drop_roles": [
+    "pager"
+  ]
+}

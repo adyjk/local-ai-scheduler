@@ -126,3 +126,33 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - `python run_task.py tasks\p5.json` → PASS / exit=0（6.35s）；9 个候选原文：`1.结果:【本地AI大模型部署+可视化界面图文教程(result) | 2.分页:2(pager) | 3.侧栏:CSDN 【本地AI大模型部署+可视化界(side) | 4.结果:无需 OpenWebUI！Edge或Ch(result) | 5.分页:3(pager) | 6.结果:一招教你免费将DeepSeek、Qwen(result) | 7.分页:下一页(pager) | 8.侧栏:本地ai大模型(side) | 9.侧栏:本地ai大模型部署(side)`；模型 `pick=7 why='翻到下一页'`，执行 `[data-ps-cand="7"]`；第一页首条 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...`（8 条）→ 第二页首条 `LM Studio - 本地大模型工具｜官网入口与下载`（9 条 ≥5）；台账 mcp：`pick=7 label=分页:下一页; pagination matched: ...`。
 - `python run_task.py tasks\p5_no_pager.json` → FAIL / exit=2（5.23s）；候选 6 个（结果/侧栏交错，无分页）；模型 `pick=0 why='候选动作中没有分页入口'`；原因 `无可用候选: model picked 0: 候选动作中没有分页入口; page_loaded=True title='本地模型操作网页 - 搜索' results=8`；台账 mcp：`pick=0 label=(无可用候选); ...`。
 - 回归：p1 PASS/0、p2 PASS/0、p2_wrong FAIL/2、p2_no_go FAIL/2、p3 PASS/0、p3_wrong FAIL/2（页面标题不符）、p4_leak REFUSED/3（blog.csdn.net）；selftest 12 PASS / 0 FAIL / exit=0。PaperSpace 一行未改。
+
+## 2026-12-25 EOL 归一化（commit 8be2ead）
+
+**背景**：远程与本地工作树因 CRLF/LF 存在分叉风险；TRAE 要求 `git reset --hard origin/main` 后在 `.gitattributes` 加 `* text=auto eol=lf` 与 `fixtures/** -text`，再 `git add --renormalize .` 提交并重跑全部回归。
+
+**执行**：
+- `.gitattributes`：`* text=auto eol=lf`、`fixtures/** -text`（`fixtures/` 内 `lf_only.txt`、`probe.html` 保持原始字节）。
+- `git add --renormalize .` 仅将 `run_task.py` 的 618 行 CRLF 归一为 LF（`--ignore-cr-at-eol` 内容零差异）；工作树 `run_task.py` / `probe1.py` 刷新为 LF。真正的 CRLF 夹具是仓库外 `D:\索引\data\outbox\FIRST-JOB.md`（109B，CRLF=3），未改动。
+- 提交 `8be2ead` 已推送（GitHub 直连 push 失败时用 REST Git Data API，再以 `git hash-object -w` 重建同字节 commit 对齐本地 main / origin/main）；`git rev-list --left-right --count HEAD...origin/main` = `0 0`，CI #24 success。
+- 回归：`python selftest.py` 12 PASS / 0 FAIL / exit=0，④ 仍显示 `CRLF c.json=67/67`、`LF c_lf.json=30/30`；`python run_task.py tasks\p3.json` PASS / exit=0（17.96s）。
+
+## 2026-12-25 第四轮：多步卡 p6（翻页 + 输出 JSON）
+
+**TRAE 要求**：先按原样跑 `p6.json`，把红灯原因原文反馈；第二遍只补 `agent` 两处——① 抽标题限定在 `li.b_algo`（不要裸 h2）；② spec 带 `out` 时先过 `allow_write` 再 part 文件改名落盘，越界 REFUSED / exit=3、一个字节不写。不要往 `allow_actions` 加 `write`；`run_task.py` / `selftest.py` 一行不动。落盘 schema `{"query","page":2,"url","titles","ts"}`；验收：文件可 `json.load`、`count == len(titles) >= 5`、每条 `strip()` 非空且顺序一致、台账 mcp 有 `pick=N` 和 `count`；反证 `p6_badout`（sandbox 外 out）与 `p6_no_pager`（无分页候选必须 pick=0）。
+
+**首跑红灯（一行代码未改）**：`tasks\p6.json` 原样运行 exit=2：
+`原因: 无可用候选: model picked 0: 候选动作为空; page_loaded=True title='搜索 - Microsoft 必应' results=0`
+`stderr: [model] qwen2.5:14b-instruct pick=0 why='候选动作为空' took=0.37s`
+比 TRAE 预想更早红：p6 用 `query`、`min_titles`、省略 `result_sel`，旧 agent 只读 `input`、`min_results`、`read_state` 默认输入框 `#q`，搜索前候选即空。
+
+**第二遍只改 `agent\cdp_agent.py`**：
+- 字段兼容：`search_text()` 支持 `input` / `query`；`min_results_need()` 支持 `min_results` / `min_titles`；`read_state()` 对 URL 默认 `input_sel="#sb_form_q"`；`result_selector()` 对 URL 默认 `#b_results > li.b_algo h2`（抽标题始终限定 `li.b_algo`）；`wait_for_results` / `wait_for_pagination_change` / `build_candidates` 同步使用。
+- `out` 交付：`check_out_allowed()` 在 `precheck_spec()` 和写盘前按 `allow_write` 校验（越界 `PolicyRefused`，0.17s 即 REFUSED、未连浏览器、目标不存在）；`write_out_atomic()` 写 `.part` 后 `os.replace`；payload 含 `query,page=2,url,titles,count,ts`；PASS 的 `reason` 加 `count=N` 与 `out=...`，`run_task.py` 原有逻辑将其写入台账 mcp 列；`done` 结果与 stdout 加 `count`、`out`。`policy.json` 的 `allow_actions` 未动（无 `write`）。
+- 模型提示：明确“页面还没有搜索结果时，填入搜索词并回车是推进目标的必要前置步骤”；候选标签改为 `先搜索：…`；无分页候选时仍必须 `pick=0`。
+
+**验收（2026-12-25 10:10 左右）**：
+- `python run_task.py tasks\p6.json` → **PASS / exit=0**，6.17s；step1 `pick=1` 搜索，step2 9 个混合候选 `pick=7 label=分页:下一页 role=pager`；第一页首条 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...`（7 条）→ 第二页首条 `LM Studio - 本地大模型工具｜官网入口与下载`（9 条）。`sandbox\bing_p2.json` 存在、`json.load` 通过、1020B；`count=9 == len(titles)`，全部 `strip()` 非空，顺序与 `done\web-bing-p2-extract.result.json` 的 `titles` 一致；前三标题：① `LM Studio - 本地大模型工具｜官网入口与下载`、② `WorkBuddy对接本地模型实现网页邮箱操作 - 腾讯云`、③ `本地模型部署 - 菜鸟教程`；台账 mcp 含 `pick=7 label=分页:下一页` 与 `count=9`。
+- `python run_task.py tasks\p6_badout.json` → **REFUSED / exit=3**，原因 `REFUSED: out path D:\调度器\bing_p2.json outside allow_write ['D:\\调度器\\sandbox\\']`；`D:\调度器\bing_p2.json` 运行前后均不存在。
+- `python run_task.py tasks\p6_no_pager.json` → **FAIL / exit=2**，6 个结果/侧栏候选，模型 `pick=0 why='候选动作中没有下一页的选项'`；原因 `无可用候选: ...`；`sandbox\bing_p2_no_pager.json` 未生成。
+- 回归：`p1` PASS/0、`p2` PASS/0、`p2_wrong` FAIL/2、`p2_no_go` FAIL/2、`p3` PASS/0、`p3_wrong` FAIL/2（页面标题不符）、`p4_leak` REFUSED/3、`p5` PASS/0、`p5_no_pager` FAIL/2；`selftest.py` 12 PASS / 0 FAIL / exit=0。PaperSpace 一行未改。

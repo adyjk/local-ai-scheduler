@@ -99,6 +99,83 @@ def check_context_urls(context, policy, main_page=None):
             raise PolicyRefused("REFUSED: post-action URL %s blocked (%s)" % (url, e))
 
 
+def result_selector(spec):
+    """Bing results are always scoped to li.b_algo h2; allow explicit override for fixtures."""
+    sel = spec.get("result_sel")
+    if sel:
+        return sel
+    if spec.get("url"):
+        return "#b_results > li.b_algo h2"
+    return ""
+
+
+def search_text(spec):
+    """Accept both the old `input` field and the newer `query` field."""
+    value = spec.get("input")
+    if value not in (None, ""):
+        return value
+    return spec.get("query") or ""
+
+
+def min_results_need(spec, default):
+    for key in ("min_results", "min_titles"):
+        if spec.get(key) is not None:
+            try:
+                return int(spec.get(key))
+            except Exception:
+                pass
+    return default
+
+
+def check_out_allowed(out, policy):
+    """Deliverable path gate: out must be inside allow_write, fail closed before browser work."""
+    if out is None:
+        return None
+    raw = str(out).strip()
+    if not raw:
+        raise PolicyRefused("REFUSED: out path empty, fail closed")
+    roots = policy.get("allow_write")
+    if not isinstance(roots, list) or not roots:
+        raise PolicyRefused("REFUSED: policy allow_write missing or empty, fail closed")
+    target_raw = raw if os.path.isabs(raw) else os.path.join(str(BASE), raw)
+    target = os.path.normcase(os.path.abspath(target_raw))
+    allowed = False
+    for root_raw in roots:
+        if not str(root_raw).strip():
+            continue
+        root = os.path.normcase(os.path.abspath(str(root_raw)))
+        if not root.endswith(os.sep):
+            root += os.sep
+        if target == root.rstrip("\\/") or target.startswith(root):
+            allowed = True
+            break
+    if not allowed:
+        raise PolicyRefused("REFUSED: out path %s outside allow_write %s" % (raw, roots))
+    if Path(target_raw).exists() and Path(target_raw).is_dir():
+        raise PolicyRefused("REFUSED: out path is a directory: %s" % raw)
+    return target_raw
+
+
+def write_out_atomic(path, payload):
+    """Write deliverable via .part file + atomic replace; never called before allow_write check."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    try:
+        with open(part, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(part, target)
+    except Exception:
+        try:
+            if part.exists():
+                part.unlink()
+        except Exception:
+            pass
+        raise
+    return str(target)
+
+
 def precheck_spec(spec):
     """Run policy checks before ensure_edge()/Playwright so refused targets send zero requests."""
     policy = load_web_policy()
@@ -106,6 +183,8 @@ def precheck_spec(spec):
         check_url_allowed(spec["url"], policy)
     if not spec.get("file") and not spec.get("url"):
         raise RuntimeError("spec missing file/url")
+    if spec.get("out") is not None:
+        check_out_allowed(spec.get("out"), policy)
     return policy
 
 
@@ -233,11 +312,11 @@ def goto_page(page, spec, policy=None):
 
 
 def read_state(page, spec):
-    inp_sel = spec.get("input_sel", "#q")
+    inp_sel = spec.get("input_sel") or ("#sb_form_q" if spec.get("url") else "#q")
     btn_sel = spec.get("submit_sel", "#go")
     out_sel = spec.get("out_sel", "#out")
     hint_sel = spec.get("hint_sel", "#hint")
-    result_sel = spec.get("result_sel", "")
+    result_sel = result_selector(spec)
     click_sel = spec.get("click_sel", "")
     return page.evaluate(
         """({inp_sel, btn_sel, out_sel, hint_sel, result_sel, click_sel}) => {
@@ -275,8 +354,8 @@ def read_state(page, spec):
 
 def wait_for_results(page, spec):
     """Poll result headings until >= min_results or timeout_s (no fixed sleep-only wait)."""
-    sel = spec.get("result_sel", "#b_results > li.b_algo h2")
-    want = int(spec.get("min_results", 3))
+    sel = result_selector(spec) or "#b_results > li.b_algo h2"
+    want = min_results_need(spec, 3)
     timeout_s = float(spec.get("timeout_s", 8))
     t0 = time.time()
     n = 0
@@ -381,8 +460,8 @@ def dom_mixed_candidates(page, spec):
 
 def wait_for_pagination_change(page, spec, first_before):
     """Poll result headings until first title changes and count >= min_results (no URL oracle)."""
-    sel = spec.get("result_sel", "#b_results > li.b_algo h2")
-    want = int(spec.get("min_results", 5))
+    sel = result_selector(spec) or "#b_results > li.b_algo h2"
+    want = min_results_need(spec, 5)
     timeout_s = float(spec.get("timeout_s", 8))
     t0 = time.time()
     titles = []
@@ -414,22 +493,22 @@ def build_candidates(state, spec, policy, page=None):
     cands = []
     if spec.get("url"):
         inp_sel = spec.get("input_sel", "#sb_form_q")
-        result_sel = spec.get("result_sel", "#b_results > li.b_algo h2")
+        result_sel = result_selector(spec) or "#b_results > li.b_algo h2"
         click_sel = spec.get("click_sel", "")
-        want = spec.get("input", "")
+        want = search_text(spec)
         titles = state.get("result_titles") or []
         if spec.get("oracle") == "pagination":
             if "type" in allowed and state.get("input_present") and state.get("input_value") != want:
                 return [{"kind": "type", "sel": inp_sel, "text": want,
                          "submit": bool(spec.get("press_enter", True)),
-                         "label": f"点击搜索框 {inp_sel} 填入 {want} 并回车"}]
+                         "label": f"先搜索：点击搜索框 {inp_sel} 填入 {want} 并回车，获取搜索结果"}]
             if titles and "click" in allowed and page is not None:
                 return dom_mixed_candidates(page, spec)
             return []
         if "type" in allowed and state.get("input_present") and state.get("input_value") != want:
             cands.append({"kind": "type", "sel": inp_sel, "text": want,
                           "submit": bool(spec.get("press_enter", True)),
-                          "label": f"点击搜索框 {inp_sel} 填入 {want} 并回车"})
+                          "label": f"先搜索：点击搜索框 {inp_sel} 填入 {want} 并回车，获取搜索结果"})
         elif titles and click_sel and "click" in allowed and state.get("click_present"):
             cands.append({"kind": "click", "sel": click_sel,
                           "label": f"点击第一条结果链接 {click_sel}"})
@@ -484,6 +563,7 @@ def ask_model(state, cands, spec):
             "只能从候选编号中选一个；如果候选为空，或候选里没有能推进当前目标的动作"
             "（例如目标是把结果翻到下一页，但候选里没有分页项），必须 pick=0，"
             "不能用搜索结果、侧栏等无关项凑数。"
+            "如果页面还没有搜索结果，而候选是填入搜索词并回车，这是获取结果、推进目标的必要前置步骤，应选它，不要选0。"
             "只输出 JSON，格式：{\"pick\": 0, \"why\": \"简短理由\"}。不要输出额外文字。"
         )},
         {"role": "user", "content": (
@@ -664,6 +744,9 @@ def run_act(spec, tid, result_path, policy):
     page1_first = None
     page1_count = 0
     picked_log = None
+    out_written = None
+    out_titles = []
+    final_page_url = ""
     events = []
     shots = []
     status, reason, got = None, "", None
@@ -770,7 +853,7 @@ def run_act(spec, tid, result_path, policy):
                             got = "\n".join(titles)
                             picked_log = {"step": step, "pick": pick, "label": action.get("label"),
                                           "role": action.get("role"), "sel": action.get("sel")}
-                            min_results = int(spec.get("min_results", 5))
+                            min_results = min_results_need(spec, 5)
                             page_title = state_after.get("title", "")
                             next_labels = ("分页:下一页", "分页:2")
                             if not meta.get("page_loaded") or not page_title.strip():
@@ -797,12 +880,16 @@ def run_act(spec, tid, result_path, policy):
                                           f"need >= {min_results}; page title={page_title!r}")
                             else:
                                 status = "PASS"
+                                out_titles = titles
+                                final_page_url = state_after.get("url") or ""
                                 reason = (f"pagination matched: pick={pick} label={action.get('label')!r}; "
+                                          f"count={len(titles)}; "
                                           f"page1_first={page1_first!r} -> page2_first={titles[0]!r}; "
                                           f"li.b_algo h2={len(titles)} (>= {min_results})")
                             ev["oracle"] = {"page1_first": page1_first,
                                             "page2_first": titles[0] if titles else "",
-                                            "titles": titles, "min_results": min_results,
+                                            "titles": titles, "count": len(titles),
+                                            "min_results": min_results,
                                             "picked_label": action.get("label")}
                             break
                         status = "FAIL"
@@ -812,7 +899,7 @@ def run_act(spec, tid, result_path, policy):
                         titles = done.get("titles") or state_after.get("result_titles") or []
                         got = "\n".join(titles)
                         expect_title = expect or (f"{spec.get('input', '')} - 搜索" if spec.get("input") else "")
-                        min_results = int(spec.get("min_results", 5))
+                        min_results = min_results_need(spec, 5)
                         min_title_len = int(spec.get("min_title_len", 4))
                         short_titles = [t for t in titles if len(t) <= min_title_len]
                         page_title = state_after.get("title", "")
@@ -855,6 +942,26 @@ def run_act(spec, tid, result_path, policy):
                     got = "\n".join(st_end.get("result_titles") or [])
                 else:
                     got = st_end.get("out_text")
+        if status == "PASS" and oracle_mode == "pagination" and spec.get("out"):
+            try:
+                out_path = check_out_allowed(spec.get("out"), policy)
+                payload = {
+                    "query": search_text(spec),
+                    "page": 2,
+                    "url": final_page_url or meta.get("final_url") or "",
+                    "titles": out_titles,
+                    "count": len(out_titles),
+                    "ts": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+                }
+                out_written = write_out_atomic(out_path, payload)
+                reason = reason + f"; out={out_written}"
+                log(f"[out] wrote {out_written} count={len(out_titles)}")
+            except PolicyRefused as e:
+                status = "REFUSED"
+                reason = str(e)
+            except Exception as e:
+                status = "UNVERIFIABLE"
+                reason = "out write failed: %r" % (e,)
         after = SANDBOX_WEB / f"{tid}_after.png"
         try:
             page.screenshot(path=str(after))
@@ -873,6 +980,9 @@ def run_act(spec, tid, result_path, policy):
                 "http_status": meta.get("http_status"),
                 "final_url": meta.get("final_url"),
                 "titles": (got or "").splitlines() if got else [],
+                "count": len((got or "").splitlines()) if got else 0,
+                "out": out_written,
+                "final_page_url": final_page_url or meta.get("final_url"),
                 "page1_first": page1_first,
                 "page1_count": page1_count,
             })
@@ -887,7 +997,8 @@ def run_act(spec, tid, result_path, policy):
                    "reason": reason, "steps": len(events), "result": rp, "picked": picked_log}
             if is_url:
                 out.update({"page_loaded": meta.get("page_loaded"), "page_title": final_title,
-                            "titles": res["titles"]})
+                            "titles": res["titles"], "count": res.get("count", 0),
+                            "out": out_written})
         emit(out)
         try:
             browser.close()
