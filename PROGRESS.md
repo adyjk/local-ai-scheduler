@@ -8,11 +8,10 @@
 
 - 分支：`main`
 - 代码 HEAD（排除自动进度提交）：`8e03349e16ae` feat(security): add MCP bearer auth and three-layer local model probes
-- origin/main 最新非进度提交：`dc1ecc9b47af`
-- 代码提交领先/落后：ahead 2 / behind 0
+- origin/main 最新非进度提交：`8e03349e16ae`
+- 代码提交领先/落后：ahead 0 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
-- 待推送的非进度提交：1 个
-  - `8e03349` feat(security): add MCP bearer auth and three-layer local model probes
+- 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
