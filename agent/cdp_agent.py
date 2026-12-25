@@ -298,9 +298,14 @@ def read_state(page, spec):
             const h = document.querySelector(hint_sel);
             const c = click_sel ? document.querySelector(click_sel) : null;
             let titles = [];
+            let slots = 0;
+            let empty_titles = 0;
             if (result_sel) {
-                titles = Array.from(document.querySelectorAll(result_sel))
-                    .map(e => (e.innerText || '').trim()).filter(Boolean);
+                const nodes = Array.from(document.querySelectorAll(result_sel));
+                slots = nodes.length;
+                const raw = nodes.map(e => (e.innerText || '').trim());
+                titles = raw.filter(Boolean);
+                empty_titles = raw.length - titles.length;
             }
             return {
                 title: document.title,
@@ -314,6 +319,8 @@ def read_state(page, spec):
                 out_text: o ? o.innerText : null,
                 result_sel: result_sel || "",
                 result_titles: titles,
+                result_slots: slots,
+                empty_titles: empty_titles,
                 results_count: titles.length,
                 click_sel: click_sel || "",
                 click_present: !!c
@@ -611,12 +618,14 @@ def execute_action(page, action, spec, policy):
         return {"kind": "wait", "ms": ms}
     if kind == "read":
         if spec.get("url"):
-            titles = page.evaluate(
+            raw = page.evaluate(
                 "(sel) => Array.from(document.querySelectorAll(sel))"
-                ".map(e => (e.innerText || '').trim()).filter(Boolean)",
+                ".map(e => (e.innerText || '').trim())",
                 sel,
             )
+            titles = [t for t in raw if t]
             return {"kind": "read", "sel": sel, "titles": titles,
+                    "result_slots": len(raw), "empty_titles": len(raw) - len(titles),
                     "count": len(titles), "value": "\n".join(titles)}
         val = page.locator(sel).inner_text()
         return {"kind": "read", "sel": sel, "value": val}
@@ -723,7 +732,22 @@ def run_act(spec, tid, result_path, policy):
     exec_status, reason, got = "OK", "", None
     stop_reason = ""
     result_titles = []
+    result_slots = 0
+    empty_titles = 0
     blocked_url = None
+
+    def take_titles(st):
+        nonlocal result_titles, result_slots, empty_titles
+        result_titles = st.get("result_titles") or []
+        try:
+            result_slots = int(st.get("result_slots", len(result_titles)) or 0)
+        except Exception:
+            result_slots = len(result_titles)
+        try:
+            empty_titles = int(st.get("empty_titles", max(0, result_slots - len(result_titles))) or 0)
+        except Exception:
+            empty_titles = 0
+
     meta = {"page_loaded": False, "http_status": None, "title": "", "final_url": "", "error": None}
     final_title = ""
     with sync_playwright() as p:
@@ -759,7 +783,7 @@ def run_act(spec, tid, result_path, policy):
                     stop_reason = "model_pick_zero"
                     picked_log = {"step": step, "pick": 0, "label": "(无可用候选)", "role": None}
                     if is_url:
-                        result_titles = state.get("result_titles") or []
+                        take_titles(state)
                         got = "\n".join(result_titles)
                         reason = (f"model picked 0: {pick_info.get('why', '')}; "
                                   f"page_loaded={meta.get('page_loaded')} "
@@ -773,7 +797,7 @@ def run_act(spec, tid, result_path, policy):
                 if not (1 <= pick <= len(cands)):
                     stop_reason = "model_pick_bad"
                     if is_url:
-                        result_titles = state.get("result_titles") or []
+                        take_titles(state)
                         got = "\n".join(result_titles)
                     else:
                         got = state.get("out_text")
@@ -803,7 +827,7 @@ def run_act(spec, tid, result_path, policy):
                     try:
                         state_after = read_state(page, spec)
                         if is_url:
-                            result_titles = state_after.get("result_titles") or []
+                            take_titles(state_after)
                             got = "\n".join(result_titles)
                         else:
                             got = state_after.get("out_text")
@@ -813,7 +837,7 @@ def run_act(spec, tid, result_path, policy):
                 ev["state_after"] = state_after
                 final_title = state_after.get("title", final_title)
                 if is_url:
-                    result_titles = state_after.get("result_titles") or []
+                    take_titles(state_after)
                     got = "\n".join(result_titles)
                     if oracle_mode == "pagination":
                         if action["kind"] == "type":
@@ -837,6 +861,8 @@ def run_act(spec, tid, result_path, policy):
                                 "page2_first": result_titles[0] if result_titles else "",
                                 "titles": result_titles,
                                 "count": len(result_titles),
+                                "result_slots": result_slots,
+                                "empty_titles": empty_titles,
                                 "picked": picked_log,
                                 "page_title": state_after.get("title", ""),
                             }
@@ -845,13 +871,15 @@ def run_act(spec, tid, result_path, policy):
                         reason = f"unexpected action kind {action['kind']!r} for pagination"
                         break
                     if action["kind"] == "read":
-                        result_titles = done.get("titles") or state_after.get("result_titles") or []
+                        take_titles(state_after)
                         got = "\n".join(result_titles)
                         stop_reason = "structure_read"
                         reason = (f"result titles read: count={len(result_titles)}; "
                                   f"page_title={state_after.get('title', '')!r}")
                         ev["oracle_facts"] = {
                             "titles": result_titles,
+                            "result_slots": result_slots,
+                            "empty_titles": empty_titles,
                             "page_title": state_after.get("title", ""),
                         }
                         break
@@ -866,7 +894,7 @@ def run_act(spec, tid, result_path, policy):
                 reason = f"max_steps {max_steps} reached"
                 st_end = read_state(page, spec)
                 if is_url:
-                    result_titles = st_end.get("result_titles") or []
+                    take_titles(st_end)
                     got = "\n".join(result_titles)
                 else:
                     got = st_end.get("out_text")
@@ -893,6 +921,8 @@ def run_act(spec, tid, result_path, policy):
                 "final_url": meta.get("final_url"),
                 "titles": final_titles,
                 "count": len(final_titles),
+                "result_slots": result_slots,
+                "empty_titles": empty_titles,
                 "final_page_url": final_page_url or meta.get("final_url"),
                 "page1_first": page1_first,
                 "page1_count": page1_count,
@@ -900,10 +930,19 @@ def run_act(spec, tid, result_path, policy):
         if exec_status == "REFUSED":
             res["blocked_url"] = blocked_url
         rp = write_result(tid, result_path, res)
+        ev_brief = []
+        for e in events:
+            ex = e.get("executed") or {}
+            if ex or e.get("refused"):
+                ev_brief.append({"step": e.get("step"),
+                                 "executed_kind": ex.get("kind"),
+                                 "executed_sel": ex.get("sel"),
+                                 "refused": e.get("refused"),
+                                 "blocked_url": e.get("blocked_url")})
         if exec_status == "REFUSED":
             out = {"task": tid, "mode": "web_act", "exec_status": "REFUSED",
                    "error": reason, "reason": reason, "blocked_url": blocked_url,
-                   "steps": len(events), "result": rp}
+                   "steps": len(events), "events": ev_brief, "result": rp}
         else:
             out = {"task": tid, "mode": "web_act", "exec_status": exec_status,
                    "stop_reason": stop_reason, "got": got, "expect": expect,
@@ -911,6 +950,7 @@ def run_act(spec, tid, result_path, policy):
             if is_url:
                 out.update({"page_loaded": meta.get("page_loaded"), "page_title": final_title,
                             "titles": res["titles"], "count": res.get("count", 0),
+                            "result_slots": result_slots, "empty_titles": empty_titles,
                             "page1_first": page1_first, "page1_count": page1_count,
                             "final_url": meta.get("final_url"),
                             "final_page_url": res.get("final_page_url")})

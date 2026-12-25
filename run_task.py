@@ -582,26 +582,10 @@ def run_web_check(tid, spec, flag, spec_path):
                "UNVERIFIABLE", code="AGENT_BAD_OUTPUT")
         sys.exit(3)
     exec_status = str(data.get("exec_status") or "").upper()
-    if exec_status == "REFUSED":
+    if exec_status not in ("OK", "REFUSED", "UNVERIFIABLE") or (
+            exec_status == "OK" and r.returncode != 0):
         print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
-        reason = str(data.get("error") or data.get("reason") or data)
-        print("原因    :", reason)
-        print("判定    : REFUSED")
-        low = reason.lower()
-        code = "DOMAIN_DENIED" if ("domain" in low or "allow_domains" in low or "blocked" in low) else "AGENT_REFUSED"
-        record(tid, path, expect, reason or "REFUSED", "REFUSED", code=code, claimed="REFUSED")
-        sys.exit(3)
-    if exec_status == "UNVERIFIABLE":
-        print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
-        reason = str(data.get("error") or data.get("reason") or data)
-        print("原因    :", reason)
-        print("判定    : UNVERIFIABLE")
-        record(tid, path, expect, "agent UNVERIFIABLE: %s" % reason,
-               "UNVERIFIABLE", code="AGENT_UNVERIFIABLE", claimed="UNVERIFIABLE")
-        sys.exit(3)
-    if exec_status != "OK" or r.returncode != 0:
-        print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
-        print("原因    : agent 未返回合法 exec_status=OK（exec_status=%r, 退出=%s）"
+        print("原因    : agent 未返回合法 exec_status（exec_status=%r, 退出=%s）"
               % (exec_status, r.returncode))
         print("判定    : UNVERIFIABLE")
         record(tid, path, expect,
@@ -615,8 +599,13 @@ def run_web_check(tid, spec, flag, spec_path):
     picked = data.get("picked") or {}
     pick_txt = "pick=%s label=%s" % (picked.get("pick"), picked.get("label"))
 
-    # P0-1：判定权在 run_task（web_verdict），agent 只回事实
-    judge = judge_web_facts(spec, flag, data)
+    # P0-1b：判定权在 run_task（web_verdict），agent 只回事实；REFUSED 也要核验证据
+    allow_domains = None
+    try:
+        allow_domains = load_policy().get("allow_domains", [])
+    except Exception:
+        allow_domains = None
+    judge = judge_web_facts(spec, flag, data, allow_domains=allow_domains)
     verdict = judge["verdict"]
     reason = judge["reason"]
     if verdict == "PASS" and flag == "act" and spec.get("out"):
@@ -637,7 +626,9 @@ def run_web_check(tid, spec, flag, spec_path):
               "stop_reason=", data.get("stop_reason"),
               "page_loaded=", data.get("page_loaded"),
               "title=", repr(data.get("page_title", "")),
-              "titles=", data.get("count", len(data.get("titles") or [])))
+              "titles=", data.get("count", len(data.get("titles") or [])),
+              "slots=", data.get("result_slots"),
+              "empty=", data.get("empty_titles"))
     print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
     print("详情    :", data.get("result") or result_path)
     print("判定    :", verdict)
@@ -652,7 +643,7 @@ def run_web_check(tid, spec, flag, spec_path):
     record(tid, path, expect, ledger_val, verdict,
            code=None if verdict == "PASS" else judge["code"],
            claimed=judge.get("claimed"))
-    sys.exit(0 if verdict == "PASS" else (3 if verdict == "UNVERIFIABLE" else 2))
+    sys.exit(0 if verdict == "PASS" else (2 if verdict == "FAIL" else 3))
 
 def card_invalid_exit(raw, spec_path, msg):
     """任务卡不合规：一律 UNVERIFIABLE + CARD_INVALID，不进入执行层。"""
@@ -823,7 +814,11 @@ def judge_web_cli(spec_path, payload_path):
         print("原因码  : CARD_INVALID")
         return 3
     flag = "read" if spec.get("check") == "web_read" else "act"
-    res = judge_web_facts(spec, flag, data)
+    try:
+        allow_domains = load_policy().get("allow_domains", [])
+    except Exception:
+        allow_domains = None
+    res = judge_web_facts(spec, flag, data, allow_domains=allow_domains)
     print("任务    :", spec.get("id", ""))
     print("判定    :", res["verdict"])
     print("原因    :", res["reason"])
@@ -831,7 +826,7 @@ def judge_web_cli(spec_path, payload_path):
     print("自报    :", res["claimed"] if res["claimed"] is not None else "（无）")
     fg = res.get("false_green")
     print("假绿    :", "true" if fg else ("false" if fg is False else "null"))
-    return 0 if res["ok"] else (3 if res["verdict"] == "UNVERIFIABLE" else 2)
+    return 0 if res["ok"] else (2 if res["verdict"] == "FAIL" else 3)
 
 
 if __name__ == "__main__":
@@ -844,8 +839,7 @@ if __name__ == "__main__":
     except SystemExit as e:
         if not CTX.get("event_written"):
             raw_code = e.code
-            is_int = isinstance(raw_code, int) or raw_code is None
-            verdict = "PASS" if raw_code in (0, None) else ("UNVERIFIABLE" if raw_code == 3 else "FAIL")
+            # 禁止用退出码反推 PASS/FAIL：未写台账的退出一律视为 UNVERIFIABLE
             msg = "" if raw_code is None else str(raw_code)
             if "HTTP" in msg or "工具报错" in msg or "响应不是 JSON" in msg:
                 code = "MCP_BAD_RESPONSE"
@@ -855,10 +849,12 @@ if __name__ == "__main__":
                 code = "MCP_TIMEOUT"
             else:
                 code = "UNEXPECTED_ERROR"
-            print("判定    :", verdict)
-            print("原因    :", msg or "进程提前退出")
+            print("判定    : UNVERIFIABLE")
+            print("原因    : %s" % (msg or "进程提前退出且未写台账"))
             record(CTX.get("task") or os.path.basename(sys.argv[1]), CTX.get("file", ""),
-                   "", msg, verdict, code=code if verdict != "PASS" else None)
+                   "", msg, "UNVERIFIABLE", code=code)
+            if raw_code in (0, None):
+                raise SystemExit(3)
         raise
     except Exception as e:
         if not CTX.get("event_written"):

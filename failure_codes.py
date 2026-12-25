@@ -36,8 +36,10 @@ FAILURE_CODES = {
     "AGENT_BAD_OUTPUT": ("execute", True, "cdp_agent stdout 无法解析为 JSON"),
     "AGENT_REFUSED": ("guard", False, "cdp_agent 因策略/域名/动作白名单拒绝"),
     "AGENT_UNVERIFIABLE": ("verify", True, "cdp_agent 返回 UNVERIFIABLE（页面未加载等）"),
+    "REFUSAL_UNVERIFIED": ("verify", False, "自报 REFUSED 但缺少越界 blocked_url 或执行动作证据，不能采信"),
 
     "VERIFY_UNVERIFIABLE": ("verify", False, "校验层无法判定（证据缺失/无法复算）"),
+    "TITLE_EXTRACT_INCOMPLETE": ("verify", True, "结果槽位足够但非空标题不足，属采集/判定证据不完整，不应当业务 FAIL"),
     "UNEXPECTED_ERROR": ("env", True, "未捕获异常或进程级异常退出"),
 }
 

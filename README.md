@@ -114,6 +114,14 @@ echo exit=$LASTEXITCODE
   - `run_task.py --judge-web <spec.json> <payload.json>`：只跑判定器的反证入口，不碰浏览器、不写台账。
   - `selftest.py` 新增 ⑮：2 个反证负载（structure 事实不符却自报 PASS、pagination 选非分页候选却自报 PASS）必须 `FAIL + VERIFY_FAIL + 假绿=true`；2 个正例对照必须 `PASS + 无自报`。
   - 真跑验证：`p2.json`（本地页 exact）PASS；`p3.json`（必应 structure，实测 4 条 < min_results 5）FAIL；`p4_leak.json` REFUSED（`DOMAIN_DENIED`，exit=3）；`p5.json`（翻页）PASS；`p6.json`（翻页 + 落盘）PASS，`sandbox\bing_p2.json` 由 `run_task` 写入并读回 count=9。
+- **P0-1b 判定缺口修复（2026-12-25 晚）**：
+  - `cdp_agent.py` 读取结果时同时统计 `result_slots`（DOM 槽位数）和 `empty_titles`（空标题槽位数），stdout/result 顶层与 `oracle_facts` 都带出；不再用 `.filter(Boolean)` 后把“槽位够但标题空”静默当成结果不足。
+  - `web_verdict.py` 区分两类失败：`result_slots < min_results` 才是业务 `FAIL/VERIFY_FAIL`；`result_slots >= min_results` 但非空标题不足则判 `UNVERIFIABLE/TITLE_EXTRACT_INCOMPLETE`（`retryable=true`），不再误判业务失败。旧负载无 `result_slots` 时保持旧口径兼容。
+  - `exec_status/stop_reason` 严格映射：非 `OK` 或未知 `stop_reason` 一律不能 PASS；`exact/structure/pagination` 各自只接受对应 `stop_reason`，否则 `UNVERIFIABLE`。
+  - `REFUSED` 也回读证据：`blocked_url` 必须是非空 http(s) 且主机不在 `allow_domains`，并且 `events` 里至少有一次 `click/type/nav` 执行记录；否则判 `UNVERIFIABLE/REFUSAL_UNVERIFIED`（新增失败码），防止假 REFUSED。
+  - `run_task.py` 去掉按退出码反推 PASS 的兜底：未写台账就退出的一律 `UNVERIFIABLE`；`REFUSED/UNVERIFIABLE` 统一 exit 3，`FAIL` exit 2。
+  - `selftest.py` ⑮ 扩到 9 个负载：新增槽足空题→`UNVERIFIABLE/TITLE_EXTRACT_INCOMPLETE`、槽位不足→`FAIL/VERIFY_FAIL`、未知 `stop_reason`→`UNVERIFIABLE/VERIFY_UNVERIFIABLE`、假 REFUSED→`UNVERIFIABLE/REFUSAL_UNVERIFIED`、真 REFUSED→`REFUSED/DOMAIN_DENIED`。
+  - 真跑：`p3` PASS（`slots=10 empty=3 titles=7`）；`p4_leak` 验证为 REFUSED（`executed=['type','click']`，`DOMAIN_DENIED`）；`p5/p6` 翻页 PASS；`p2` 本地 exact PASS；`selftest.py` **15 绿 / 0 红，exit=0**。
 - `selftest.py` 现为 ⑬（坏卡 `CARD_INVALID`）、⑭（失败码 + `metrics.jsonl` + `baseline.py --json` 可读）、⑮（P0-1 反证）；本地实跑 **15 绿 / 0 红，exit=0**。
 - `watch.py` 以 `SCHEDULER_SOURCE=watch` 调 `run_task.py`；本轮已重启 watcher（新 PID=24744）。
 
@@ -122,12 +130,13 @@ echo exit=$LASTEXITCODE
 - `watch.py` 后台常驻（`watch.pid` 记录 PID，最新重启后 PID=24744），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`；最新 EOL 归一化提交 `8be2ead` CI #24 success。
 - 8000 绑定实测：`127.0.0.1:8000`（python windows-mcp `--host 127.0.0.1 --port 8000`，非 `0.0.0.0`）；仍未鉴权，token/ACL 收口待做。
-- `run_task.py` SHA256：`13B7CDB8A7F53CF9DA24CE1E6FA286190922345CFEC395A3C96A0833C1280F62`（P0-1 判定权收回 + 失败码 + metrics 埋点 + `--judge-web`）。
-- `agent\cdp_agent.py` SHA256：`441CB25D6D8C6DFDC0EB3A20DC53E358CD403ABCC9F37EF1214756AB809A8622`（P0-1 只回事实，不自报 PASS/FAIL）。
-- `web_verdict.py` SHA256：`1B64954D6BAF2CEAF1AB13F9C05B1D4EA1D3D7D8687FE24BD1109139A95E2EBC`。
+- `run_task.py` SHA256：`E32E610BECA71A901262EF0F59D32E688CDF9788809F64BED7B071903D06732B`（P0-1b：REFUSED 证据进 judge、禁止退出码反推 PASS）。
+- `agent\cdp_agent.py` SHA256：`8AC3E0C3E0B14C5E14CA39993B3254D482E63BF61F2D85A16E84CC388D61B149`（带 `result_slots/empty_titles` 与 REFUSED events 摘要）。
+- `web_verdict.py` SHA256：`F0F130F4E8AC47789F38FD761987C5DB3F5B9E64A655432A275AAF9FECC057CC`（`TITLE_EXTRACT_INCOMPLETE` / `REFUSAL_UNVERIFIED` / 严格 stop_reason）。
+- `failure_codes.py` SHA256：`2A9D493B7694077ADE3CB2944180F44AB727502CE56DFCF532AE61622A5ADC35`（新增 `TITLE_EXTRACT_INCOMPLETE`、`REFUSAL_UNVERIFIED`）。
 - `policy.json` SHA256：`A844641AAF80856A9ED4BCBD1E45F26662B010012A6AA0396328F112D252F5A2`。
 - `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
-- `selftest.py` SHA256：`EBDAB4403E57E1E8600607A8C1C9373F2E05C9C898AACF2B096F24084266BB35`（新增 ⑬ 坏卡、⑭ 失败码+metrics+baseline、⑮ P0-1 反证）。
+- `selftest.py` SHA256：`A33E9FDBF911A575FFBED680D3771CA38DF29B840ADD876E7C883B9C3A1B5903`（⑮ 扩为 9 个负载：槽位/空标题、未知 stop、真/假 REFUSED）。
 - `python selftest.py` 结果：**15 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |

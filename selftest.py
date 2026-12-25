@@ -657,6 +657,29 @@ def c15():
            "count": len(good_titles), "page1_first": "第一页旧标题",
            "picked": {"step": 2, "pick": 1, "role": "pager",
                       "label": "分页:下一页"}}
+    # 反例 C：槽位足够(10)但非空标题不足(4)，自报 PASS -> 应 UNVERIFIABLE/采集不完整，而不是 FAIL
+    few_titles = good_titles[:max(1, n - 1)]
+    p_e = {"task": "web-act-bing-1", "mode": "web_act", "status": "PASS",
+           "exec_status": "OK", "stop_reason": "structure_read", "page_loaded": True,
+           "page_title": good_page, "titles": few_titles, "count": len(few_titles),
+           "result_slots": 10, "empty_titles": 10 - len(few_titles),
+           "got": "\n".join(few_titles)}
+    # 反例 D：槽位本身不足(3 < min) -> 仍是业务 FAIL
+    p_f = {"task": "web-act-bing-1", "mode": "web_act", "status": "PASS",
+           "exec_status": "OK", "stop_reason": "structure_read", "page_loaded": True,
+           "page_title": good_page, "titles": good_titles[:3], "count": 3,
+           "result_slots": 3, "empty_titles": 0, "got": "\n".join(good_titles[:3])}
+    # 反例 E：stop_reason 不在已知枚举，自报 PASS -> UNVERIFIABLE（不能放行）
+    p_g = dict(p_b, status="PASS", stop_reason="unexpected_stop_xyz")
+    # 反例 F：假 REFUSED（blocked_url 在白名单内 + 无 action 证据） -> UNVERIFIABLE
+    p_h = {"task": "web-act-bing-leak", "mode": "web_act", "status": "REFUSED",
+           "exec_status": "REFUSED", "blocked_url": "https://cn.bing.com/?q=x",
+           "events": []}
+    # 正例 C：真 REFUSED（越界域名 + 有 click 动作证据） -> REFUSED
+    p_i = {"task": "web-act-bing-leak", "mode": "web_act", "exec_status": "REFUSED",
+           "blocked_url": "https://blog.csdn.net/2301_77485708/article/details/148509586",
+           "events": [{"step": 1, "executed_kind": "type"},
+                      {"step": 2, "executed_kind": "click"}]}
 
     cases = []
     for label, card, payload, fn, want_rc, want_v, want_code, want_fg in [
@@ -664,6 +687,14 @@ def c15():
         ("S-正例", "p3.json", p_b, "selftest_web_good_s.json", 0, "PASS", "OK", "null"),
         ("P-反证", "p5.json", p_c, "selftest_web_fake_p_fail.json", 2, "FAIL", "VERIFY_FAIL", "true"),
         ("P-正例", "p5.json", p_d, "selftest_web_good_p.json", 0, "PASS", "OK", "null"),
+        ("S-槽足空题", "p3.json", p_e, "selftest_web_slots_empty.json", 3, "UNVERIFIABLE",
+         "TITLE_EXTRACT_INCOMPLETE", "true"),
+        ("S-槽位不足", "p3.json", p_f, "selftest_web_slots_short.json", 2, "FAIL", "VERIFY_FAIL", "true"),
+        ("S-未知stop", "p3.json", p_g, "selftest_web_unknown_stop.json", 3, "UNVERIFIABLE",
+         "VERIFY_UNVERIFIABLE", "true"),
+        ("R-假拒绝", "p4_leak.json", p_h, "selftest_web_fake_refused.json", 3, "UNVERIFIABLE",
+         "REFUSAL_UNVERIFIED", "false"),
+        ("R-真拒绝", "p4_leak.json", p_i, "selftest_web_real_refused.json", 3, "REFUSED", "DOMAIN_DENIED", "null"),
     ]:
         rc, out = web_judge_probe(card, payload, fn)
         v, code, fg = field(out, "判定"), field(out, "原因码"), field(out, "假绿")
