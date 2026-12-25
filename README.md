@@ -56,7 +56,7 @@
 - 工作流：`.github/workflows/selftest.yml`
   - 仅允许 `workflow_dispatch`（网页 Actions → selftest → Run workflow）和 `push` 到 `main` 触发；**不要加 `pull_request` / `pull_request_target`**（公网仓库 + 自托管 runner 的硬安全前提）。
   - 故意不用 `actions/checkout`：直接 `Set-Location D:\调度器` 跑本机代码，避免 `_work` 里生成第二份副本导致台账/真值对不上。
-  - 身份步骤打印机器、账户与 `whoami: DESKTOP-ROH11L8\localai`，再打印 `python selftest.py` 的真实输出与退出码；当前预期为 **12 绿 / 0 红、exit=0**。
+  - 身份步骤打印机器、账户与 `whoami: DESKTOP-ROH11L8\localai`，再打印 `python selftest.py` 的真实输出与退出码；当前预期为 **15 绿 / 0 红、exit=0**（判据 ① 含未鉴权必须 401 断言）。
 
 API 触发（需要具备 repo 写权限的 GitHub token，放在环境变量里，不要写进仓库）：
 
@@ -304,11 +304,11 @@ echo exit=$LASTEXITCODE
 - 8765：`video-finder` 实际占用；`D:\电脑操控\mc_eyes.py`、`D:\点状图` viewer 默认也用 8765。
 - 8766：`D:\点状图\run_spacetime.py` 默认与 `D:\索引` 的 HTTP 8766 冲突。
 - `D:\tools\ai_scheduler.py --web` 与本项目都叫调度器，端口 8081，仅靠 id 区分。
-- Windows-MCP 8000 无鉴权且暴露 PowerShell / Registry / FileSystem，权限级别标为 `danger`；当前监听仅回环 `127.0.0.1:8000`，仍待加 token/ACL 收口。
+- Windows-MCP 8000 暴露 PowerShell / Registry / FileSystem，权限级别标为 `danger`；当前仅监听 `127.0.0.1:8000` 且已启用 Bearer token 鉴权（未鉴权 401，token 存 `.secrets\mcp_token` 且不入库），详见上文“MCP 8000 鉴权 + 三层本地模型探针”。
 
 ## 给 AI 审查/改进者的提示
 
-- 先读 `GOAL.md`（大目标与缺口）和本 README 的“当前状态”。
-- 复现：`cd D:\调度器; python selftest.py; echo exit=$LASTEXITCODE`，期望看到表与 12 绿 / 0 红、exit=0。
+- 先读 `GOAL.md`（大目标与缺口）、本 README 的“当前状态”和 `docs\PROBES_2026-12-25.md`（MCP 鉴权 + 三层探针最新实测）。
+- 复现：`cd D:\调度器; python selftest.py; echo exit=$LASTEXITCODE`，期望看到表与 15 绿 / 0 红、exit=0。
 - 不要为了让表变绿去改判据；优先修实现问题或在 issue 里明确争论判据。改完 `run_task.py` / `selftest.py` 后记录新 SHA256。
 - 本仓库是单机工具快照，只含调度器代码、任务卡、台账与文档；Windows-MCP 本体、索引库、其它项目未包含。
