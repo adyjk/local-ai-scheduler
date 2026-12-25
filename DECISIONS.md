@@ -51,3 +51,24 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - 4a 反证：把 `start-server.cmd` 的 `WINDOWS_MCP_MAX_IMAGE_WIDTH/HEIGHT` 临时改回 1920/1080，按交互会话重启 MCP，重跑 `s1.json` → FAIL / exit=2，原因明确含 `IHDR 1920x1080 != declared 3840x2160`（同时 4b 报不在 WMI 集合）；之后恢复 3840/2160 并重启，重跑 s1 → PASS / exit=0。
 - 4K vs 1080 体积/耗时排查：查看两张实际截图，1080 是同一 4K 桌面经 LANCZOS 缩小后的略糊版本；画面约 33% 像素为纯黑终端区域，PNG 对大面积纯色压缩率极高，故反证时 4K 557,821 bytes 只比 1080 496,389 bytes 略大、耗时接近（MCP 0.270s vs 0.281s），不存在第二条缩放路径。早期 568 KB / 784 KB 是不同桌面快照，不能直接横比。
 - CI 验收（commit `823b735`）：Actions run #16（id 51691653416、job 159791279495）success；身份 `whoami: DESKTOP-ROH11L8\localai`；日志 ⑫ `PASS`、`declared=3840x2160 wmi=[3840x2160]`、`exit=0 3840x2160 557998B`、`卡耗时=1.175s`；汇总 12 PASS / 0 FAIL、`selftest exit=0`；`runner_last_run.log` 已还原为 run #16 日志。
+
+## 2026-12-25 网页执行卡：独立 CDP agent（方案 B，PaperSpace 不改）
+
+**背景**：用户想给 PaperSpace 接本地模型操作网页；TRAE/元宝评审一致选 B：PaperSpace 保持纯 C++ 展示层，动作层独立成 `agent\cdp_agent.py`，经 CDP 操作专用 Edge，Ollama 只做候选编号选择。
+
+**决定**：
+- 浏览器不复用 9222；`cdp_agent.py` 自己拉起 Edge：端口 `9223`，`--user-data-dir=D:\调度器\edge_profile`，启动前先 `GET http://127.0.0.1:9223/json/version`，已通则附着、否则拉起；失败端口复用/多客户端互吞 `Page.enable` 问题。
+- 传输层用 Playwright（本机 `pip install playwright`，不额外下载浏览器，直接通过系统 Edge + `connect_over_cdp`）；`D:\调度器\edge_profile` 与 `agent\__pycache__` 加入 `.gitignore`。
+- 模型 `qwen2.5:14b-instruct` 只回编号 `{"pick": N, "why": "..."}`；程序构造白名单动作 `nav/type/click/wait/read`，不信任模型给的 sel/eval。
+- `run_task.py` 新增 `web_read`（只读 `#hint`）与 `web_act`（动作循环直到 `#out == expect`）两个 check 分派；同步 `subprocess.run(..., timeout=110)`，超时判 `UNVERIFIABLE` exit=3；只解析 agent stdout 最后一行 JSON；台账保持原 6 列，事件流/截图路径写 `done\<id>.result.json`；`selftest.py` 不动（避免 push 触发 CI 时拉起浏览器）。
+- 旧 `ui_type` 实验仍保留未提交，不混入本次提交。
+
+**验收（本地，2026-12-25 08:53 左右）**：
+- `--doctor` exit=0：targets=8，`sandbox\web\doctor.png` 人工确认页面渲染正确；
+- `--read` / `tasks\p1.json` PASS exit=0（约 1.8s），读回提示文字一致；
+- `--pick`：`pick=1`（先填输入框）；
+- `tasks\p2.json` PASS exit=0（约 3.6s）：step1 type `#q`、step2 click `#go`，`#out` = `hello-ui-1`；
+- 反证 `tasks\p2_wrong.json`：`oracle mismatch: got 'hello-ui-1', expected 'hello-ui-2'` → FAIL exit=2；
+- 反证 `tasks\p2_no_go.json`：输入后候选为空，模型返回 `pick=0`（`没有可用的动作`）→ FAIL exit=2；
+- UNVERIFIABLE 反证：`PS_MODEL=model-that-doesnot-exist:latest python run_task.py tasks\p2.json` → UNVERIFIABLE exit=3；
+- `python selftest.py` → 12 PASS / 0 FAIL / exit=0（`d.json` 仍动态比对 fixtures，新增 `probe.html` 后为 2/2）。

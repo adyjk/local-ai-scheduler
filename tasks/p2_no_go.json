@@ -1,0 +1,8 @@
+{
+  "id": "web-act-no-go",
+  "file": "D:\\调度器\\fixtures\\probe.html",
+  "check": "web_act",
+  "input": "hello-ui-1",
+  "expect": "hello-ui-1",
+  "drop_selectors": ["#go"]
+}

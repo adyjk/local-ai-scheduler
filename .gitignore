@@ -17,3 +17,5 @@ run_task_last_run.txt
 runner_last_run.log
 sandbox/*
 !sandbox/.gitkeep
+agent/__pycache__/
+edge_profile/

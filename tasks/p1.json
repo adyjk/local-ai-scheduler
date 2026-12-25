@@ -1,0 +1,6 @@
+{
+  "id": "web-read-1",
+  "file": "D:\\调度器\\fixtures\\probe.html",
+  "check": "web_read",
+  "expect": "这是本地验收页：填入 hello-ui-1 后点击提交。"
+}

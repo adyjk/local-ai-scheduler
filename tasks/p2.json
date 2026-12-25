@@ -1,0 +1,7 @@
+{
+  "id": "web-act-1",
+  "file": "D:\\调度器\\fixtures\\probe.html",
+  "check": "web_act",
+  "input": "hello-ui-1",
+  "expect": "hello-ui-1"
+}

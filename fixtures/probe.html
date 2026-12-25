@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>PaperSpace Web Probe</title>
+  <style>
+    body { font-family: "Microsoft YaHei", sans-serif; margin: 48px; }
+    #hint { font-size: 20px; margin-bottom: 24px; }
+    input, button { font-size: 18px; padding: 8px 12px; margin-right: 12px; }
+    #out { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <p id="hint">这是本地验收页：填入 hello-ui-1 后点击提交。</p>
+  <input id="q" type="text" placeholder="输入内容" />
+  <button id="go" type="button" onclick="document.getElementById('out').textContent = document.getElementById('q').value">提交</button>
+  <p>输出：<span id="out"></span></p>
+</body>
+</html>

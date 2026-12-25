@@ -17,10 +17,11 @@
 | 文件 | 作用 |
 |---|---|
 | `watch.py` | 文件监听执行器：每 2 秒扫描 `inbox\*.json`（mtime < 1s 视为仍在写，跳过），调用 `run_task.py`；返回 0 → `done\`，非 0 → `failed\`；过程逐行写 `watch.log`。支持 `--once`。 |
-| `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot`；读类经 MCP PowerShell 取回并本地独立复算，写入经 `allow_write` 护栏后落盘并读回校验，截图经 MCP Screenshot 取 image content 后本地复算 >10KB/签名/IHDR>0/4a 自报尺寸/4b WMI 当前分辨率；写 `ledger.csv`。PASS 退 0，FAIL 退 2，越界 REFUSED / 未知 check / 取证缺失 UNVERIFIABLE 退 3。 |
+| `run_task.py` | 单任务执行器：读任务 JSON，按 `check` 字段分派 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot` / `web_read` / `web_act`；读类经 MCP PowerShell 取回并本地独立复算，写入经 `allow_write` 护栏后落盘并读回校验，截图经 MCP Screenshot 取 image content 后本地复算 >10KB/签名/IHDR>0/4a 自报尺寸/4b WMI 当前分辨率；网页卡同步起 `agent\cdp_agent.py` 子进程，超时 110s 判 UNVERIFIABLE，只解析 agent stdout 最后一行 JSON；写 `ledger.csv`。PASS 退 0，FAIL 退 2，越界 REFUSED / 未知 check / 取证缺失 UNVERIFIABLE 退 3。 |
+| `agent\cdp_agent.py` | 本地网页执行层：Playwright（连接 9223 端口的专用 Edge，profile=`D:\调度器\edge_profile`）+ Ollama `qwen2.5:14b-instruct`；子命令 `--doctor / --read / --pick / --act`；模型只回候选编号 `{"pick":N,"why":"..."}`，执行动作由程序按白名单 `nav/type/click/wait/read` 构造；详情写 `done\<id>.result.json`，截图写 `sandbox\web\`。 |
 | `probe1.py` | Windows-MCP 链路自检：数字对齐 + 缺失文件反例必须报错。 |
 | `selftest.py` | 一命令全验：`python selftest.py` 跑 12 条判据并输出表；全绿退出 0，任一红退出 2；每条实际输出追加进 `ledger.csv`。只通过 `subprocess` 调 `run_task.py`，不 import 其函数。 |
-| `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡。 |
+| `tasks\a.json` ~ `r1.json`、`w1/w2`、`s1`、`p1/p2` | 任务卡：行数正例、缺失文件反例、字符数 CRLF/LF、目录条目数、未知 check、写白名单正反例、读越界反例、截图感知卡、网页只读/动作卡。 |
 | `gen_tasks.py` | 批量真活生成器：扫 `D:\索引\data\outbox\*.md`，为每个文件生成一张 `line_count` 卡到 `inbox\tNNN.json`；`inbox` 非空时拒绝覆盖。 |
 | `ledger.csv` | 台账：`ts,task,file,truth,mcp,verdict`（仅本地生成，已加入 `.gitignore`）；数据行 = 总行数 − 1（表头）。 |
 | `watch.log` / `selftest_last_run.txt` | 自动执行日志 / 最近一次全验表（仅本地生成，已加入 `.gitignore`）。 |
@@ -105,7 +106,9 @@ echo exit=$LASTEXITCODE
 
 - `watch.py` 后台常驻（`watch.pid` 记录 PID），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`。
-- `run_task.py` SHA256：`20EF6184E34ECF16F6C8C554F4A29054CE00BBC036095A56A89C9B9EF7C18639`。
+- `run_task.py` SHA256：`D054B98D8788E325DC19CCFECEA2F33EB5684F944CEC6B9AFC16B3AE0C7A5DE1`。
+- `agent\cdp_agent.py` SHA256：`385CBC2844A3438FE3E37B48E27F6B131FD1699B19567972A03BD48281AF5B04`。
+- `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
 - `selftest.py` SHA256：`93B1D149186D2EF0D7AC51DA3D7ABB6C3AD0B12934BEA2303766C338D0208B04`。
 - `python selftest.py` 结果：**12 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
@@ -153,6 +156,25 @@ echo exit=$LASTEXITCODE
 - 4K 与 1080 的字节/耗时观察：查看两张实际截图，1080 是同一 4K 桌面经 LANCZOS 缩小后的略糊版本，画面约 33% 是纯黑终端区域，PNG 对大面积纯色压缩率极高，因此 4K 文件（反证时 557,821 bytes）只比 1080（496,389 bytes）略大、耗时接近，不存在第二条缩放路径；早期 568 KB 对 784 KB 的数值来自不同桌面画面，不能直接横比。
 - 另两条反证：`Set-Content -LiteralPath sandbox\shot1.png -Value ''` 覆盖为 2 bytes 后 `--verify-png` → `FAIL` / exit=2（字节数 2 <= 10KB；PNG 签名不符；缺少 IHDR）；越界写 `D:\调度器\shot_denied.png` → REFUSED / exit=3、`MCP 调用: 0`、文件未创建。
 - CI 记录：首次推送 `b62fabe` 的 run #15（job 159787622660）因旧第 4 条 oracle 在 Session 0 返回空而红在 ⑫；按上述 4a/4b 修正后，推送 `823b735` 的 **run #16（id 51691653416、job 159791279495）success**，`whoami: DESKTOP-ROH11L8\localai`，日志 ⑫ 显示 `declared=3840x2160 wmi=[3840x2160]`、`exit=0 3840x2160 557998B`、`卡耗时=1.175s`，汇总 12 PASS / 0 FAIL、`selftest exit=0`；`runner_last_run.log` 已更新为 run #16。
+
+### 网页执行卡验收：web_read / web_act（2026-12-25）
+
+按 TRAE/元宝评审后的方案 B 落地，PaperSpace 不改；本地网页动作层独立成进程：
+
+- 新增 `fixtures\probe.html`：固定提示文字 `#hint`、输入框 `#q`、按钮 `#go`、输出 `#out`。
+- 新增 `agent\cdp_agent.py`：Playwright 连接自己拉起的专用 Edge（端口 `9223`，`--user-data-dir=D:\调度器\edge_profile`），子命令 `--doctor / --read / --pick / --act`；模型用 Ollama `qwen2.5:14b-instruct`，只返回 `{"pick": N, "why": "..."}`；动作由程序从白名单 `nav/type/click/wait/read` 构造，不信任模型给选择器。
+- 新增 `tasks\p1.json`（`check: "web_read"`）、`tasks\p2.json`（`check: "web_act"`）、反证卡 `tasks\p2_wrong.json`（期望值改一个字符）、`tasks\p2_no_go.json`（`drop_selectors: ["#go"]`）。
+- `run_task.py` 新增 `web_read` / `web_act` 分派：同步 `subprocess.run(..., timeout=110)`，超时判 `UNVERIFIABLE` / exit=3，只解析 agent stdout 最后一行 JSON；台账仍为原 6 列，详细事件流写 `done\<id>.result.json`；`selftest.py` 未改（避免 CI 拉起浏览器窗口）。
+- 验收结果：
+  - `python agent\cdp_agent.py --doctor` → exit=0，列出 8 个 target，截图 `sandbox\web\doctor.png` 确认页面渲染正确；
+  - `python agent\cdp_agent.py --read --spec tasks\p1.json` → 读回 `这是本地验收页：填入 hello-ui-1 后点击提交。`；
+  - `python run_task.py tasks\p1.json` → PASS / exit=0（约 1.8s）；
+  - `python agent\cdp_agent.py --pick --spec tasks\p2.json` → `pick=1`（先填输入框）；
+  - `python run_task.py tasks\p2.json` → PASS / exit=0，两步 type → click，`#out` 读回 `hello-ui-1`（约 3.6s，截图 `sandbox\web\web-act-1_before/after.png`）；
+  - 反证 1 `tasks\p2_wrong.json` → FAIL / exit=2，`oracle mismatch: got 'hello-ui-1', expected 'hello-ui-2'`；
+  - 反证 2 `tasks\p2_no_go.json` → FAIL / exit=2，类型输入后模型对空候选返回 `pick=0`（`没有可用的动作`）；
+  - 三态 UNVERIFIABLE 反证：`PS_MODEL=model-that-doesnot-exist:latest python run_task.py tasks\p2.json` → UNVERIFIABLE / exit=3；
+  - `python selftest.py` → **12 PASS / 0 FAIL / exit=0**（`fixtures` 新增 `probe.html` 后 d.json 动态计数 2/2）。
 
 ### 已关闭的旧红灯（TRAE 方案 A，2026-12-25）
 

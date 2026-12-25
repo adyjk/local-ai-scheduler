@@ -412,6 +412,95 @@ def run_screenshot(tid, path):
            info["verdict"])
     sys.exit(0 if info["verdict"] == "PASS" else (2 if info["verdict"] == "FAIL" else 3))
 
+def run_web_check(tid, spec, flag, spec_path):
+    """网页感知/动作卡：同步起 agent\\cdp_agent.py 子进程，只解析 stdout 最后一行 JSON。
+    flag = read / act；agent 负责 CDP+Ollama，run_task 只判三态、记台账。"""
+    path = spec["file"]
+    expect = spec.get("expect", "")
+    mode = "web_" + flag
+
+    # 读护栏：页面路径必须在 allow_read 白名单里
+    try:
+        roots = load_policy().get("allow_read", [])
+    except Exception as e:
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    :", mode)
+        print("判定    : FAIL")
+        print("原因    : 读取 policy.json 失败，拒绝执行：%s" % e)
+        record(tid, path, "", "policy error: %s" % e, "FAIL")
+        sys.exit(2)
+    if not within_roots(path, roots):
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    :", mode)
+        print("白名单  :", roots)
+        print("MCP 调用: 0（路径越界，门内不接触执行层）")
+        print("判定    : REFUSED")
+        record(tid, path, "", "REFUSED: web path outside allow_read", "REFUSED")
+        sys.exit(3)
+
+    agent_py = os.path.join(BASE, "agent", "cdp_agent.py")
+    result_path = os.path.join(BASE, "done", tid + ".result.json")
+    cmd = [sys.executable, agent_py, "--" + flag, "--spec", os.path.abspath(spec_path),
+           "--result", result_path]
+    print("任务    :", tid)
+    print("文件    :", path)
+    print("校验    :", mode)
+    print("期望值  :", repr(expect))
+    print("子进程  :", " ".join(cmd))
+    t0 = time.time()
+    try:
+        r = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=110)
+    except subprocess.TimeoutExpired:
+        print("判定    : UNVERIFIABLE")
+        print("原因    : agent 超时 110s，已按超时处理（非 FAIL）")
+        record(tid, path, expect, "agent timeout 110s", "UNVERIFIABLE")
+        sys.exit(3)
+    except Exception as e:
+        print("判定    : UNVERIFIABLE")
+        print("原因    : 子进程启动失败：%r" % (e,))
+        record(tid, path, expect, "subprocess error: %r" % (e,), "UNVERIFIABLE")
+        sys.exit(3)
+    elapsed = time.time() - t0
+    if r.stderr.strip():
+        print("--- agent stderr ---")
+        print(r.stderr.strip()[:6000])
+        print("--------------------")
+
+    data = None
+    lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+    if lines:
+        try:
+            data = json.loads(lines[-1])
+        except Exception:
+            data = None
+    if data is None:
+        print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
+        print("原因    : 无法解析 agent stdout 最后一行 JSON")
+        print("判定    : UNVERIFIABLE")
+        record(tid, path, expect, "bad agent stdout: %s" % (r.stdout or "")[-120:], "UNVERIFIABLE")
+        sys.exit(3)
+    if r.returncode == 3 or data.get("status") == "UNVERIFIABLE":
+        print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
+        print("原因    :", data.get("error") or data.get("reason") or data)
+        print("判定    : UNVERIFIABLE")
+        record(tid, path, expect, "agent UNVERIFIABLE: %s" % (data.get("error") or data), "UNVERIFIABLE")
+        sys.exit(3)
+
+    got = data.get("hint") if flag == "read" else data.get("got")
+    got = "" if got is None else str(got)
+    ok = (got == expect) and r.returncode == 0
+    print("agent读回:", repr(got))
+    print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)
+    print("详情    :", data.get("result") or result_path)
+    print("判定    :", "PASS" if ok else "FAIL")
+    if not ok and data.get("reason"):
+        print("原因    :", data["reason"])
+    record(tid, path, expect, got, "PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 2)
+
 def main():
     spec = json.load(open(sys.argv[1], encoding="utf-8"))
     tid, path = spec["id"], spec["file"]
@@ -423,6 +512,14 @@ def main():
 
     if check == "screenshot":
         run_screenshot(tid, path)
+        return
+
+    if check == "web_read":
+        run_web_check(tid, spec, "read", sys.argv[1])
+        return
+
+    if check == "web_act":
+        run_web_check(tid, spec, "act", sys.argv[1])
         return
 
     # 未知 check 一律 unverifiable，绝不降级成 PASS
