@@ -599,13 +599,18 @@ def run_web_check(tid, spec, flag, spec_path):
     picked = data.get("picked") or {}
     pick_txt = "pick=%s label=%s" % (picked.get("pick"), picked.get("label"))
 
-    # P0-1b：判定权在 run_task（web_verdict），agent 只回事实；REFUSED 也要核验证据
+    # P0-1c：判定权在 run_task（web_verdict），agent 只回事实；REFUSED 也要核验证据
+    # policy 读取失败必须 fail-closed（None 会传给 judge，由其判 REFUSAL_UNVERIFIED）
     allow_domains = None
+    allow_actions = None
     try:
-        allow_domains = load_policy().get("allow_domains", [])
+        pol = load_policy()
+        allow_domains = pol.get("allow_domains")
+        allow_actions = pol.get("allow_actions")
     except Exception:
-        allow_domains = None
-    judge = judge_web_facts(spec, flag, data, allow_domains=allow_domains)
+        pol = None
+    judge = judge_web_facts(spec, flag, data,
+                            allow_domains=allow_domains, allow_actions=allow_actions)
     verdict = judge["verdict"]
     reason = judge["reason"]
     if verdict == "PASS" and flag == "act" and spec.get("out"):
@@ -814,11 +819,16 @@ def judge_web_cli(spec_path, payload_path):
         print("原因码  : CARD_INVALID")
         return 3
     flag = "read" if spec.get("check") == "web_read" else "act"
+    allow_domains = None
+    allow_actions = None
     try:
-        allow_domains = load_policy().get("allow_domains", [])
+        pol = load_policy()
+        allow_domains = pol.get("allow_domains")
+        allow_actions = pol.get("allow_actions")
     except Exception:
-        allow_domains = None
-    res = judge_web_facts(spec, flag, data, allow_domains=allow_domains)
+        pol = None
+    res = judge_web_facts(spec, flag, data,
+                          allow_domains=allow_domains, allow_actions=allow_actions)
     print("任务    :", spec.get("id", ""))
     print("判定    :", res["verdict"])
     print("原因    :", res["reason"])

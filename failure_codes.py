@@ -16,6 +16,7 @@ FAILURE_CODES = {
     "POLICY_ERROR": ("guard", False, "policy.json 读取/解析失败，按 fail-closed 拒绝"),
     "PATH_DENIED": ("guard", False, "路径不在 allow_read / allow_write 白名单"),
     "DOMAIN_DENIED": ("guard", False, "URL 域名不在 allow_domains 白名单"),
+    "ACTION_DENIED": ("guard", False, "动作不在 policy.allow_actions 白名单"),
 
     "TARGET_NOT_FOUND": ("verify", False, "目标文件/目录不存在，本地真值为空"),
     "MCP_TOOL_MISSING": ("env", False, "MCP 工具表缺少所需工具（shell / Screenshot）"),
@@ -40,6 +41,7 @@ FAILURE_CODES = {
 
     "VERIFY_UNVERIFIABLE": ("verify", False, "校验层无法判定（证据缺失/无法复算）"),
     "TITLE_EXTRACT_INCOMPLETE": ("verify", True, "结果槽位足够但非空标题不足，属采集/判定证据不完整，不应当业务 FAIL"),
+    "EXTRACTOR_NO_SLOTS": ("verify", True, "页面已加载但结果槽位为 0（选择器失效/验证码/改版），不是业务结果不足"),
     "UNEXPECTED_ERROR": ("env", True, "未捕获异常或进程级异常退出"),
 }
 

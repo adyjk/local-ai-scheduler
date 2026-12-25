@@ -637,24 +637,27 @@ def c15():
     p_a = {"task": "web-act-bing-1", "mode": "web_act", "status": "PASS",
            "exec_status": "OK", "stop_reason": "structure_read",
            "page_loaded": True, "page_title": "完全不匹配的页面标题",
-           "titles": ["短"], "count": 1, "got": "短"}
+           "titles": ["短"], "count": 1, "result_slots": 10, "empty_titles": 9, "got": "短"}
     # 正例 A：structure 事实齐全，无任何自报 status
     p_b = {"task": "web-act-bing-1", "mode": "web_act", "exec_status": "OK",
            "stop_reason": "structure_read", "page_loaded": True,
            "page_title": good_page, "titles": good_titles,
-           "count": len(good_titles), "got": "\n".join(good_titles)}
+           "count": len(good_titles), "result_slots": len(good_titles),
+           "empty_titles": 0, "got": "\n".join(good_titles)}
     # 反例 B：pagination 选了非分页候选，却自报 PASS
     p_c = {"task": "web-act-bing-page2", "mode": "web_act", "status": "PASS",
            "exec_status": "OK", "stop_reason": "pagination_clicked",
            "page_loaded": True, "page_title": good_page, "titles": good_titles,
-           "count": len(good_titles), "page1_first": "第一页旧标题",
+           "count": len(good_titles), "result_slots": len(good_titles), "empty_titles": 0,
+           "page1_first": "第一页旧标题",
            "picked": {"step": 2, "pick": 3, "role": "result",
                       "label": "分页:下一页"}}
     # 正例 B：pagination 事实齐全，无任何自报 status
     p_d = {"task": "web-act-bing-page2", "mode": "web_act", "exec_status": "OK",
            "stop_reason": "pagination_clicked", "page_loaded": True,
            "page_title": good_page, "titles": good_titles,
-           "count": len(good_titles), "page1_first": "第一页旧标题",
+           "count": len(good_titles), "result_slots": len(good_titles), "empty_titles": 0,
+           "page1_first": "第一页旧标题",
            "picked": {"step": 2, "pick": 1, "role": "pager",
                       "label": "分页:下一页"}}
     # 反例 C：槽位足够(10)但非空标题不足(4)，自报 PASS -> 应 UNVERIFIABLE/采集不完整，而不是 FAIL
@@ -673,13 +676,36 @@ def c15():
     p_g = dict(p_b, status="PASS", stop_reason="unexpected_stop_xyz")
     # 反例 F：假 REFUSED（blocked_url 在白名单内 + 无 action 证据） -> UNVERIFIABLE
     p_h = {"task": "web-act-bing-leak", "mode": "web_act", "status": "REFUSED",
-           "exec_status": "REFUSED", "blocked_url": "https://cn.bing.com/?q=x",
+           "exec_status": "REFUSED", "refusal_stage": "precheck",
+           "refusal_code": "DOMAIN_DENIED", "blocked_url": "https://cn.bing.com/?q=x",
            "events": []}
-    # 正例 C：真 REFUSED（越界域名 + 有 click 动作证据） -> REFUSED
+    # 正例 C：真 REFUSED（post_action 越界域名 + 有 click 动作证据） -> REFUSED
     p_i = {"task": "web-act-bing-leak", "mode": "web_act", "exec_status": "REFUSED",
+           "refusal_stage": "post_action", "refusal_code": "DOMAIN_DENIED",
            "blocked_url": "https://blog.csdn.net/2301_77485708/article/details/148509586",
            "events": [{"step": 1, "executed_kind": "type"},
                       {"step": 2, "executed_kind": "click"}]}
+    # 反例 G：旧 payload 缺 result_slots -> 协议违规，不再静默走旧 FAIL 逻辑
+    p_j = dict(p_b, status="PASS")
+    p_j.pop("result_slots"); p_j.pop("empty_titles")
+    # 反例 H：slots 与 titles+empty 不一致 -> AGENT_BAD_OUTPUT
+    p_k = dict(p_b, status="PASS", result_slots=10, empty_titles=0)
+    # 反例 I：slots=0 且页面已加载 -> EXTRACTOR_NO_SLOTS，而不是业务结果不足 FAIL
+    p_l = {"task": "web-act-bing-1", "mode": "web_act", "status": "PASS",
+           "exec_status": "OK", "stop_reason": "structure_read", "page_loaded": True,
+           "page_title": good_page, "titles": [], "count": 0,
+           "result_slots": 0, "empty_titles": 0, "got": ""}
+    # 正例 D：precheck 真 REFUSED（URL 主机不在 allow_domains）
+    p_m = {"task": "web-act-bing-leak", "mode": "error", "exec_status": "REFUSED",
+           "refusal_stage": "precheck", "refusal_code": "DOMAIN_DENIED",
+           "blocked_url": "https://evil.example/x", "error": "REFUSED: domain evil.example not in allow_domains"}
+    # 正例 E / 反例 J：action_denied 真/假
+    p_n = {"task": "web-act-bing-leak", "mode": "error", "exec_status": "REFUSED",
+           "refusal_stage": "action_denied", "refusal_code": "ACTION_DENIED",
+           "refused_action_kind": "eval", "error": "REFUSED: action 'eval' not in allow_actions"}
+    p_o = {"task": "web-act-bing-leak", "mode": "error", "exec_status": "REFUSED",
+           "refusal_stage": "action_denied", "refusal_code": "ACTION_DENIED",
+           "refused_action_kind": "click", "error": "REFUSED: action 'click'"}
 
     cases = []
     for label, card, payload, fn, want_rc, want_v, want_code, want_fg in [
@@ -695,6 +721,18 @@ def c15():
         ("R-假拒绝", "p4_leak.json", p_h, "selftest_web_fake_refused.json", 3, "UNVERIFIABLE",
          "REFUSAL_UNVERIFIED", "false"),
         ("R-真拒绝", "p4_leak.json", p_i, "selftest_web_real_refused.json", 3, "REFUSED", "DOMAIN_DENIED", "null"),
+        ("S-缺slots", "p3.json", p_j, "selftest_web_missing_slots.json", 3, "UNVERIFIABLE",
+         "AGENT_BAD_OUTPUT", "true"),
+        ("S-slots不一致", "p3.json", p_k, "selftest_web_bad_slots.json", 3, "UNVERIFIABLE",
+         "AGENT_BAD_OUTPUT", "true"),
+        ("S-零槽位", "p3.json", p_l, "selftest_web_zero_slots.json", 3, "UNVERIFIABLE",
+         "EXTRACTOR_NO_SLOTS", "true"),
+        ("R-precheck真", "p4_leak.json", p_m, "selftest_web_precheck_real.json", 3, "REFUSED",
+         "DOMAIN_DENIED", "null"),
+        ("R-action真", "p4_leak.json", p_n, "selftest_web_actiondenied_real.json", 3, "REFUSED",
+         "ACTION_DENIED", "null"),
+        ("R-action假", "p4_leak.json", p_o, "selftest_web_actiondenied_fake.json", 3, "UNVERIFIABLE",
+         "REFUSAL_UNVERIFIED", "null"),
     ]:
         rc, out = web_judge_probe(card, payload, fn)
         v, code, fg = field(out, "判定"), field(out, "原因码"), field(out, "假绿")

@@ -39,40 +39,54 @@ DEFAULT_MODEL = os.environ.get("PS_MODEL", "qwen2.5:14b-instruct")
 
 
 class PolicyRefused(Exception):
-    """Raised before any navigation/action when policy gate refuses the target."""
+    """Raised when policy gate refuses; carries structured evidence for the judge."""
+
+    def __init__(self, msg, stage="unknown", blocked_url=None, action_kind=None, code=None):
+        super().__init__(msg)
+        self.stage = stage
+        self.blocked_url = blocked_url
+        self.action_kind = action_kind
+        self.code = code
 
 
 def load_web_policy():
     """Fail closed: both allow_domains and allow_actions must be present and non-empty."""
     if not POLICY_PATH.exists():
-        raise PolicyRefused("REFUSED: policy.json missing, fail closed")
+        raise PolicyRefused("REFUSED: policy.json missing, fail closed",
+                            stage="precheck", code="POLICY_ERROR")
     try:
         data = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
     except Exception as e:
-        raise PolicyRefused("REFUSED: policy.json unreadable: %r" % (e,))
+        raise PolicyRefused("REFUSED: policy.json unreadable: %r" % (e,),
+                            stage="precheck", code="POLICY_ERROR")
     domains = data.get("allow_domains")
     actions = data.get("allow_actions")
     if not isinstance(domains, list) or not domains:
-        raise PolicyRefused("REFUSED: policy allow_domains missing or empty, fail closed")
+        raise PolicyRefused("REFUSED: policy allow_domains missing or empty, fail closed",
+                            stage="precheck", code="POLICY_ERROR")
     if not isinstance(actions, list) or not actions:
-        raise PolicyRefused("REFUSED: policy allow_actions missing or empty, fail closed")
+        raise PolicyRefused("REFUSED: policy allow_actions missing or empty, fail closed",
+                            stage="precheck", code="POLICY_ERROR")
     return data
 
 
-def check_url_allowed(url, policy):
+def check_url_allowed(url, policy, stage="precheck"):
     """Domain gate: only http(s) on allow_domains (exact host or subdomain) is allowed."""
     if not isinstance(url, str) or not url.strip():
-        raise PolicyRefused("REFUSED: empty URL, fail closed")
+        raise PolicyRefused("REFUSED: empty URL, fail closed", stage=stage, code="POLICY_ERROR")
     u = urlparse(url.strip())
     if u.scheme not in ("http", "https") or not u.hostname:
-        raise PolicyRefused("REFUSED: unsupported URL scheme %r (only http/https)" % u.scheme)
+        raise PolicyRefused("REFUSED: unsupported URL scheme %r (only http/https)" % u.scheme,
+                            stage=stage, blocked_url=url.strip(), code="DOMAIN_DENIED")
     host = u.hostname.lower().rstrip(".")
     domains = [str(d).strip().lower().lstrip(".").rstrip(".") for d in policy.get("allow_domains", [])
                if str(d).strip()]
     if not domains:
-        raise PolicyRefused("REFUSED: allow_domains empty, fail closed")
+        raise PolicyRefused("REFUSED: allow_domains empty, fail closed",
+                            stage=stage, code="POLICY_ERROR")
     if not any(host == d or host.endswith("." + d) for d in domains):
-        raise PolicyRefused("REFUSED: domain %s not in allow_domains %s" % (host, domains))
+        raise PolicyRefused("REFUSED: domain %s not in allow_domains %s" % (host, domains),
+                            stage=stage, blocked_url=url.strip(), code="DOMAIN_DENIED")
     return host
 
 
@@ -86,7 +100,7 @@ def check_context_urls(context, policy, main_page=None):
         if not url.startswith(("http://", "https://")):
             continue
         try:
-            check_url_allowed(url, policy)
+            check_url_allowed(url, policy, stage="post_action")
         except PolicyRefused as e:
             try:
                 same = main_page is not None and url == main_page.url
@@ -96,7 +110,8 @@ def check_context_urls(context, policy, main_page=None):
                     pg.close()
             except Exception:
                 pass
-            raise PolicyRefused("REFUSED: post-action URL %s blocked (%s)" % (url, e))
+            raise PolicyRefused("REFUSED: post-action URL %s blocked (%s)" % (url, e),
+                                stage="post_action", blocked_url=url, code="DOMAIN_DENIED")
 
 
 def check_out_allowed(out, policy):
@@ -105,10 +120,12 @@ def check_out_allowed(out, policy):
         return None
     raw = str(out).strip()
     if not raw:
-        raise PolicyRefused("REFUSED: out path empty, fail closed")
+        raise PolicyRefused("REFUSED: out path empty, fail closed",
+                            stage="precheck", code="PATH_DENIED")
     roots = policy.get("allow_write")
     if not isinstance(roots, list) or not roots:
-        raise PolicyRefused("REFUSED: policy allow_write missing or empty, fail closed")
+        raise PolicyRefused("REFUSED: policy allow_write missing or empty, fail closed",
+                            stage="precheck", code="POLICY_ERROR")
     target_raw = raw if os.path.isabs(raw) else os.path.join(str(BASE), raw)
     target = os.path.normcase(os.path.abspath(target_raw))
     allowed = False
@@ -122,9 +139,11 @@ def check_out_allowed(out, policy):
             allowed = True
             break
     if not allowed:
-        raise PolicyRefused("REFUSED: out path %s outside allow_write %s" % (raw, roots))
+        raise PolicyRefused("REFUSED: out path %s outside allow_write %s" % (raw, roots),
+                            stage="precheck", code="PATH_DENIED")
     if Path(target_raw).exists() and Path(target_raw).is_dir():
-        raise PolicyRefused("REFUSED: out path is a directory: %s" % raw)
+        raise PolicyRefused("REFUSED: out path is a directory: %s" % raw,
+                            stage="precheck", code="PATH_DENIED")
     return target_raw
 
 
@@ -332,7 +351,7 @@ def read_state(page, spec):
 
 
 def wait_for_results(page, spec):
-    """Poll result headings until >= min_results or timeout_s (no fixed sleep-only wait)."""
+    """Poll NON-EMPTY result headings until >= min_results or timeout_s (same metric as judge)."""
     sel = spec.get("result_sel", "#b_results > li.b_algo h2")
     want = int(spec.get("min_results", 3))
     timeout_s = float(spec.get("timeout_s", 8))
@@ -340,14 +359,18 @@ def wait_for_results(page, spec):
     n = 0
     while time.time() - t0 < timeout_s:
         try:
-            n = page.locator(sel).count()
+            n = page.evaluate(
+                "(sel) => Array.from(document.querySelectorAll(sel))"
+                ".filter(e => (e.innerText || '').trim()).length",
+                sel,
+            )
             if n >= want:
                 break
         except Exception:
             n = 0
         page.wait_for_timeout(250)
     waited = time.time() - t0
-    log(f"[wait] results={n} need>={want} waited={waited:.2f}s")
+    log(f"[wait] non_empty_results={n} need>={want} waited={waited:.2f}s")
     return n, waited
 
 
@@ -583,7 +606,8 @@ def execute_action(page, action, spec, policy):
     kind, sel = action.get("kind"), action.get("sel")
     allowed = set(str(x) for x in policy.get("allow_actions", []))
     if kind not in allowed:
-        raise PolicyRefused("REFUSED: action %r not in allow_actions %s" % (kind, sorted(allowed)))
+        raise PolicyRefused("REFUSED: action %r not in allow_actions %s" % (kind, sorted(allowed)),
+                            stage="action_denied", action_kind=kind, code="ACTION_DENIED")
     if kind == "type":
         loc = page.locator(sel)
         loc.click()
@@ -629,7 +653,9 @@ def execute_action(page, action, spec, policy):
                     "count": len(titles), "value": "\n".join(titles)}
         val = page.locator(sel).inner_text()
         return {"kind": "read", "sel": sel, "value": val}
-    raise PolicyRefused("REFUSED: action outside whitelist: %r" % action)
+    raise PolicyRefused("REFUSED: action outside whitelist: %r" % action,
+                        stage="action_denied", action_kind=str(action.get("kind") or ""),
+                        code="ACTION_DENIED")
 
 
 def write_result(tid, result_path, obj):
@@ -735,6 +761,9 @@ def run_act(spec, tid, result_path, policy):
     result_slots = 0
     empty_titles = 0
     blocked_url = None
+    refusal_stage = None
+    refusal_code = None
+    refused_action_kind = None
 
     def take_titles(st):
         nonlocal result_titles, result_slots, empty_titles
@@ -819,11 +848,21 @@ def run_act(spec, tid, result_path, policy):
                 except PolicyRefused as e:
                     exec_status = "REFUSED"
                     reason = str(e)
-                    m = re.search(r"https?://\S+", reason)
-                    blocked_url = m.group(0) if m else None
+                    refusal_stage = e.stage
+                    refusal_code = e.code
+                    refused_action_kind = e.action_kind
+                    if e.blocked_url:
+                        blocked_url = e.blocked_url
+                    else:
+                        m = re.search(r"https?://\S+", reason)
+                        blocked_url = m.group(0) if m else None
                     ev["refused"] = reason
+                    ev["refusal_stage"] = refusal_stage
+                    ev["refusal_code"] = refusal_code
                     if blocked_url:
                         ev["blocked_url"] = blocked_url
+                    if refused_action_kind:
+                        ev["refused_action_kind"] = refused_action_kind
                     try:
                         state_after = read_state(page, spec)
                         if is_url:
@@ -929,6 +968,9 @@ def run_act(spec, tid, result_path, policy):
             })
         if exec_status == "REFUSED":
             res["blocked_url"] = blocked_url
+            res["refusal_stage"] = refusal_stage
+            res["refusal_code"] = refusal_code
+            res["refused_action_kind"] = refused_action_kind
         rp = write_result(tid, result_path, res)
         ev_brief = []
         for e in events:
@@ -938,10 +980,15 @@ def run_act(spec, tid, result_path, policy):
                                  "executed_kind": ex.get("kind"),
                                  "executed_sel": ex.get("sel"),
                                  "refused": e.get("refused"),
+                                 "refusal_stage": e.get("refusal_stage"),
+                                 "refusal_code": e.get("refusal_code"),
+                                 "refused_action_kind": e.get("refused_action_kind"),
                                  "blocked_url": e.get("blocked_url")})
         if exec_status == "REFUSED":
             out = {"task": tid, "mode": "web_act", "exec_status": "REFUSED",
                    "error": reason, "reason": reason, "blocked_url": blocked_url,
+                   "refusal_stage": refusal_stage, "refusal_code": refusal_code,
+                   "refused_action_kind": refused_action_kind,
                    "steps": len(events), "events": ev_brief, "result": rp}
         else:
             out = {"task": tid, "mode": "web_act", "exec_status": exec_status,
@@ -993,7 +1040,10 @@ def main():
             return run_act(spec, tid, args.result, policy)
     except PolicyRefused as e:
         log("[refused] %s" % e)
-        emit({"task": tid, "mode": "error", "exec_status": "REFUSED", "error": str(e)})
+        out = {"task": tid, "mode": "error", "exec_status": "REFUSED", "error": str(e),
+               "reason": str(e), "refusal_stage": e.stage, "refusal_code": e.code,
+               "blocked_url": e.blocked_url, "refused_action_kind": e.action_kind}
+        emit(out)
         return 3
     except Exception as e:
         log("[fatal] %r" % (e,))

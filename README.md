@@ -122,6 +122,13 @@ echo exit=$LASTEXITCODE
   - `run_task.py` 去掉按退出码反推 PASS 的兜底：未写台账就退出的一律 `UNVERIFIABLE`；`REFUSED/UNVERIFIABLE` 统一 exit 3，`FAIL` exit 2。
   - `selftest.py` ⑮ 扩到 9 个负载：新增槽足空题→`UNVERIFIABLE/TITLE_EXTRACT_INCOMPLETE`、槽位不足→`FAIL/VERIFY_FAIL`、未知 `stop_reason`→`UNVERIFIABLE/VERIFY_UNVERIFIABLE`、假 REFUSED→`UNVERIFIABLE/REFUSAL_UNVERIFIED`、真 REFUSED→`REFUSED/DOMAIN_DENIED`。
   - 真跑：`p3` PASS（`slots=10 empty=3 titles=7`）；`p4_leak` 验证为 REFUSED（`executed=['type','click']`，`DOMAIN_DENIED`）；`p5/p6` 翻页 PASS；`p2` 本地 exact PASS；`selftest.py` **15 绿 / 0 红，exit=0**。
+- **P0-1c TapTap AI 评审补丁（2026-12-25 20:xx）**：
+  - `cdp_agent.py`：`PolicyRefused` 带结构化 `refusal_stage`（`precheck/post_action/action_denied`）、`refusal_code`、`blocked_url`、`refused_action_kind`，precheck 拒绝也输出可核验字段；`wait_for_results` 改为轮询**非空**标题数量，与 judge 口径一致。
+  - `web_verdict.py`：REFUSED 按 stage 三类复核——precheck 用 `spec.url/blocked_url` 主对照 `allow_domains`（无需动作证据）、post_action 必须有越界 blocked_url + 实际动作证据、action_denied 必须核验 `refused_action_kind` 不在 `allow_actions`；policy 不可读时 fail-closed 判 `REFUSAL_UNVERIFIED`。
+  - 去掉旧负载兼容旁路：structure/pagination 必须提供 `result_slots/empty_titles`，缺失判 `AGENT_BAD_OUTPUT`；校验 `slots >= len(titles)` 且 `slots == len(titles)+empty_titles`；`slots=0` 且页面已加载判 `UNVERIFIABLE/EXTRACTOR_NO_SLOTS`（新增码），只有 `0 < slots < min_results` 才业务 FAIL。
+  - 分页标签匹配兼容英文 `Next/Next page`；`failure_codes.py` 新增 `ACTION_DENIED`、`EXTRACTOR_NO_SLOTS`。
+  - `selftest.py` ⑮ 扩到 15 个负载：新增缺 slots、slots 不一致、零槽位、precheck 真/假 REFUSED、action_denied 真/假；全绿 exit=0。
+  - 真跑：`p3` PASS（非空等待日志 `non_empty_results=6`，终值 `slots=10 empty=3 titles=7`）；`p4_leak` 验证为 `post_action REFUSED/DOMAIN_DENIED`（`executed=['type','click']`）；`p5/p6` PASS；`selftest.py` **15 绿 / 0 红**。
 - `selftest.py` 现为 ⑬（坏卡 `CARD_INVALID`）、⑭（失败码 + `metrics.jsonl` + `baseline.py --json` 可读）、⑮（P0-1 反证）；本地实跑 **15 绿 / 0 红，exit=0**。
 - `watch.py` 以 `SCHEDULER_SOURCE=watch` 调 `run_task.py`；本轮已重启 watcher（新 PID=24744）。
 
@@ -130,13 +137,13 @@ echo exit=$LASTEXITCODE
 - `watch.py` 后台常驻（`watch.pid` 记录 PID，最新重启后 PID=24744），已实测正向/反向任务自动归档。
 - GitHub Actions 自托管 runner 已切到低权 `.\localai` 并跑通 `workflow_dispatch`/push（run #9/#10/#11/#12/#13/#14/#16 success，run #15 为 Session 0 判据 oracle 缺陷导致的红，已修复）；`whoami: DESKTOP-ROH11L8\localai`；最新 EOL 归一化提交 `8be2ead` CI #24 success。
 - 8000 绑定实测：`127.0.0.1:8000`（python windows-mcp `--host 127.0.0.1 --port 8000`，非 `0.0.0.0`）；仍未鉴权，token/ACL 收口待做。
-- `run_task.py` SHA256：`E32E610BECA71A901262EF0F59D32E688CDF9788809F64BED7B071903D06732B`（P0-1b：REFUSED 证据进 judge、禁止退出码反推 PASS）。
-- `agent\cdp_agent.py` SHA256：`8AC3E0C3E0B14C5E14CA39993B3254D482E63BF61F2D85A16E84CC388D61B149`（带 `result_slots/empty_titles` 与 REFUSED events 摘要）。
-- `web_verdict.py` SHA256：`F0F130F4E8AC47789F38FD761987C5DB3F5B9E64A655432A275AAF9FECC057CC`（`TITLE_EXTRACT_INCOMPLETE` / `REFUSAL_UNVERIFIED` / 严格 stop_reason）。
-- `failure_codes.py` SHA256：`2A9D493B7694077ADE3CB2944180F44AB727502CE56DFCF532AE61622A5ADC35`（新增 `TITLE_EXTRACT_INCOMPLETE`、`REFUSAL_UNVERIFIED`）。
+- `run_task.py` SHA256：`15091F2B9D903E72C465B9765E705375F76362FF346AE598FEF2018E47BE2178`（P0-1c：policy 失败 fail-closed + allow_actions 传给 judge）。
+- `agent\cdp_agent.py` SHA256：`B076B4A24B590E8E771DA10C3FDF1580F5927863EAB6B98B5FBC145E5E211F53`（结构化 refusal_stage/refusal_code + 非空等待）。
+- `web_verdict.py` SHA256：`C954C303D1AA69CD2995A57CBD0C2A087DE9FF006B015743D72FFD38212FA73C`（stage 分流 REFUSED、slots 不变量、EXTRACTOR_NO_SLOTS）。
+- `failure_codes.py` SHA256：`1E929B01708CD9AEDFF5F0B1170D257047E646BA6B63F9FC71ACFD4045DB16E0`（新增 `TITLE_EXTRACT_INCOMPLETE`、`REFUSAL_UNVERIFIED`、`ACTION_DENIED`、`EXTRACTOR_NO_SLOTS`）。
 - `policy.json` SHA256：`A844641AAF80856A9ED4BCBD1E45F26662B010012A6AA0396328F112D252F5A2`。
 - `fixtures\probe.html` SHA256：`4D43A03D7652B45193F7D2E9423E8DC84AE685FFE990DF63BD66FC1F16CE3347`。
-- `selftest.py` SHA256：`A33E9FDBF911A575FFBED680D3771CA38DF29B840ADD876E7C883B9C3A1B5903`（⑮ 扩为 9 个负载：槽位/空标题、未知 stop、真/假 REFUSED）。
+- `selftest.py` SHA256：`32ABD49AE8530028E3244EB481D3C4F9F0EAE5DFEB087CE615D2D8E4B8B88874`（⑮ 扩为 15 个负载：槽位/空标题、未知 stop、真/假 REFUSED、precheck/action_denied、协议不变量）。
 - `python selftest.py` 结果：**15 绿 / 0 红，exit=0**（纪律：判据不为了变绿而降级，修的是实现/取证方式）。
 
 | # | 判据 | 结果 | 实际输出 |
