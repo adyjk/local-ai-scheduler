@@ -7,19 +7,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- 代码 HEAD（排除自动进度提交）：`8e03349e16ae` feat(security): add MCP bearer auth and three-layer local model probes
-- origin/main 最新非进度提交：`8e03349e16ae`
+- 代码 HEAD（排除自动进度提交）：`909f20f8d53e` docs: remove stale MCP auth and selftest count statements
+- origin/main 最新非进度提交：`909f20f8d53e`
 - 代码提交领先/落后：ahead 0 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
+- `909f20f` docs: remove stale MCP auth and selftest count statements
 - `8e03349` feat(security): add MCP bearer auth and three-layer local model probes
 - `dc1ecc9` fix(progress): treat write-equal-to-HEAD as no-op instead of commit failure
 - `99993dd` fix(progress): exclude progress commits from snapshot to prevent self-trigger loop
 - `847ce05` feat(progress): add auto progress snapshot sync with guarded commit/push
-- `37673f3` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -38,10 +38,10 @@
 
 ## 6. Runner 汇总（runner_last_run.log）
 
-- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 20:49:29
+- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 21:47:58
 
 ## 7. Watcher 状态
 
 - watch.pid=24744，alive=True，inbox 待处理=0 个
-- 最近事件：`selftest_213418.json` exit=0
+- 最近事件：`selftest_214743.json` exit=0
 
