@@ -7,19 +7,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- 代码 HEAD（排除自动进度提交）：`3856af3db8a9` docs: add discussion brief for TRAE and TapTap AI with playwright-mcp A/B results
-- origin/main 最新非进度提交：`3856af3db8a9`
+- 代码 HEAD（排除自动进度提交）：`5fce320dd22c` docs: add TRAE/TapTap/WorkBuddy multi-AI hub proposals and merged plan
+- origin/main 最新非进度提交：`5fce320dd22c`
 - 代码提交领先/落后：ahead 0 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送的非进度提交：0 个
 
 ## 2. 最近提交
 
+- `5fce320` docs: add TRAE/TapTap/WorkBuddy multi-AI hub proposals and merged plan
+- `1e63e4a` docs: add user role/cost constraints to multi-AI hub brief
+- `c4eff83` docs: add multi-AI hub discussion brief for TRAE, TapTap and WorkBuddy
 - `3856af3` docs: add discussion brief for TRAE and TapTap AI with playwright-mcp A/B results
 - `1a54ebd` experiment(web): A/B playwright-mcp backend vs cdp on B pager probe (10+10)
-- `129fc52` feat(probes): add env guard before model call, unified action/judge contract, rerun B 20/20
-- `fd9da26` feat(probes): split failure codes, add evidence/contract guards and prune UIA candidates
-- `909f20f` docs: remove stale MCP auth and selftest count statements
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -32,16 +32,14 @@
 
 ## 5. 最近真实运行（metrics.jsonl，排除 selftest）
 
-- 2026-12-25 22:33:05 `probe-web-neg-19` probe_web_abstain → PASS (6280.0ms)
-- 2026-12-25 22:33:30 `web-act-bing-no-pager` web_act → FAIL/VERIFY_FAIL (25184.9ms)
-- 2026-12-25 22:33:30 `probe-web-neg-20` probe_web_abstain → PASS (25370.0ms)
+- 暂无真实运行记录
 
 ## 6. Runner 汇总（runner_last_run.log）
 
-- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-25 23:33:39
+- 汇总：15 条判据，15 PASS，0 FAIL；文件时间：2026-12-26 00:26:48
 
 ## 7. Watcher 状态
 
 - watch.pid=24744，alive=True，inbox 待处理=0 个
-- 最近事件：`selftest_233325.json` exit=0
+- 最近事件：`selftest_002634.json` exit=0
 
