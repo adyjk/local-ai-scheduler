@@ -91,3 +91,23 @@ MAX_IMAGE_WIDTH, MAX_IMAGE_HEIGHT = 1920, 1080
 - 域名反证：临时 spec `url=https://example.com/` 直接跑 agent → `status REFUSED` / exit=3，stderr `[refused] REFUSED: domain example.com not in allow_domains ['cn.bing.com']`，0.19s（precheck 在 ensure_edge 前）；经 run_task 同样 REFUSED / exit=3。
 - 回归：p1 PASS/0、p2 PASS/0、p2_wrong FAIL/2、p2_no_go FAIL/2；`selftest.py` 12 PASS / 0 FAIL / exit=0。
 - 观察：必应对无空格 `本地模型操作网页` 返回的 8 个标题无连续 `本地模型`（首条 `【本地AI大模型部署+可视化界面图文教程】Ollama+Qwen3 ...` 同含 `本地` 与 `模型`）；因此用 `match_terms` 同标题全词匹配；若需严格连续子串可把输入换成带空格 `本地模型 操作网页`（实测首条 `WorkBuddy对接本地模型实现网页邮箱操作 - 腾讯云` 命中）。
+
+## 2026-12-25 第二轮：结构判据 + 动作后越界拦截（p4_leak）
+
+**TRAE 复核意见**：
+- 否定 `match_terms` 双词匹配与“加空格改查询”：搜索结果相关性是搜索引擎算法，不是被测程序缺陷；判据应是“查询确实送出去了、读回了结果 DOM”。
+- `oracle` 改为 `structure`：页面标题等于查询词开头 + ` - 搜索`（本次精确比对 `expect`）、`li.b_algo h2` 条数 ≥5、每条标题长度 >4；`p3_wrong` 照常搜正常词、仅把 `expect` 写成不可能值 `不存在的页面标题`，必须红在 `页面标题不符`。
+- 安全漏口：`allow_domains` 只校验入口 URL，点击结果外链会落到第三方域名；要求每次动作后重取 page.url（含新开页）校验，越界当场 REFUSED / exit=3，并把落地 URL 记进台账；新增 `tasks\p4_leak.json`。
+
+**决定与实现**：
+- `agent\cdp_agent.py`：新增 `check_context_urls(context, policy, main_page)`，每个动作后遍历 context 所有活页面（含 `_blank` 新页）的 http/https URL 校验 `allow_domains`；越界页关闭、主页面越界回 `about:blank`，抛 `PolicyRefused("REFUSED: post-action URL <url> blocked (...)")`；`run_act` 捕获后写 `status="REFUSED"`、`blocked_url`、events 到 `done\<id>.result.json`，stdout 输出 REFUSED，exit3。
+- `tasks\p4_leak.json` 点击选择器 `#b_results > li.b_algo h2 a` 会匹配 10 条（首版 Playwright strict mode violation → UNVERIFIABLE/exit3）；已让 `click` 用 `locator(sel).first` 点第一条，仍按“动作后全页面域名校验”拦截。
+- URL 模式读候选增加 `click_sel` 支持：结果出现且 spec 有 `click_sel` 时优先生成 click 候选；`execute_action` click 记录 `before_pages`，点击后等 500ms 及新页 `domcontentloaded`。
+- 结构 oracle 实现：`page_title` 必须等于 `expect`（否则 `页面标题不符`）、`len(titles) >= min_results`（否则 `results insufficient`）、每条 `len > min_title_len`（否则 `title too short`）；PASS 记 `structure matched`。`run_task.py` 对 `oracle in ("titles","structure")` 仅在 `status=="PASS"` 且 exit=0 判 PASS；REFUSED 写台账。
+
+**验收（2026-12-25 09:20 左右，全量回归）**：
+- `python run_task.py tasks\p3.json` → PASS / exit=0（7.45s）；`page_title='本地模型操作网页 - 搜索'`；`li.b_algo h2=8`（≥5），8 条标题全部 len>4；`done\web-act-bing-1.result.json` 含 `status=PASS`、`page_title`、`titles`；台账回显 8 条标题。
+- `python run_task.py tasks\p3_wrong.json` → FAIL / exit=2，原因 `页面标题不符: got '本地模型操作网页 - 搜索', expected '不存在的页面标题'; li.b_algo h2=8`。
+- `python run_task.py tasks\p4_leak.json` → REFUSED / exit=3（6.81s）；`blocked_url=https://blog.csdn.net/2301_77485708/article/details/148509586`；原因 `REFUSED: post-action URL https://blog.csdn.net/2301_77485708/article/details/148509586 blocked (REFUSED: domain blog.csdn.net not in allow_domains ['cn.bing.com'])`；越界新开页已关闭（context 只剩 cn.bing.com 与 edge:// 内部页），台账最近行含被拦域名和 `REFUSED`。
+- 回归：`p1.json` PASS/0、`p2.json` PASS/0、`p2_wrong.json` FAIL/2（oracle mismatch: got 'hello-ui-1', expected 'hello-ui-2'）、`p2_no_go.json` FAIL/2（`model picked 0: 没有可用的动作`）；`python selftest.py` → 12 PASS / 0 FAIL / exit=0。
+- PaperSpace 本轮继续一行未改；`tasks\ui1.json` 仍在 `stash@{0}`。

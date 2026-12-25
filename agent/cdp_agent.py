@@ -76,6 +76,29 @@ def check_url_allowed(url, policy):
     return host
 
 
+def check_context_urls(context, policy, main_page=None):
+    """Re-check every live page URL after an action; close/neutralize offending page and refuse."""
+    for pg in list(context.pages):
+        try:
+            url = pg.url or ""
+        except Exception:
+            continue
+        if not url.startswith(("http://", "https://")):
+            continue
+        try:
+            check_url_allowed(url, policy)
+        except PolicyRefused as e:
+            try:
+                same = main_page is not None and url == main_page.url
+                if same:
+                    pg.goto("about:blank", timeout=3000)
+                else:
+                    pg.close()
+            except Exception:
+                pass
+            raise PolicyRefused("REFUSED: post-action URL %s blocked (%s)" % (url, e))
+
+
 def precheck_spec(spec):
     """Run policy checks before ensure_edge()/Playwright so refused targets send zero requests."""
     policy = load_web_policy()
@@ -215,12 +238,14 @@ def read_state(page, spec):
     out_sel = spec.get("out_sel", "#out")
     hint_sel = spec.get("hint_sel", "#hint")
     result_sel = spec.get("result_sel", "")
+    click_sel = spec.get("click_sel", "")
     return page.evaluate(
-        """({inp_sel, btn_sel, out_sel, hint_sel, result_sel}) => {
+        """({inp_sel, btn_sel, out_sel, hint_sel, result_sel, click_sel}) => {
             const q = document.querySelector(inp_sel);
             const b = document.querySelector(btn_sel);
             const o = document.querySelector(out_sel);
             const h = document.querySelector(hint_sel);
+            const c = click_sel ? document.querySelector(click_sel) : null;
             let titles = [];
             if (result_sel) {
                 titles = Array.from(document.querySelectorAll(result_sel))
@@ -238,11 +263,13 @@ def read_state(page, spec):
                 out_text: o ? o.innerText : null,
                 result_sel: result_sel || "",
                 result_titles: titles,
-                results_count: titles.length
+                results_count: titles.length,
+                click_sel: click_sel || "",
+                click_present: !!c
             };
         }""",
         {"inp_sel": inp_sel, "btn_sel": btn_sel, "out_sel": out_sel,
-         "hint_sel": hint_sel, "result_sel": result_sel},
+         "hint_sel": hint_sel, "result_sel": result_sel, "click_sel": click_sel},
     )
 
 
@@ -273,13 +300,17 @@ def build_candidates(state, spec, policy):
     if spec.get("url"):
         inp_sel = spec.get("input_sel", "#sb_form_q")
         result_sel = spec.get("result_sel", "#b_results > li.b_algo h2")
+        click_sel = spec.get("click_sel", "")
         want = spec.get("input", "")
         titles = state.get("result_titles") or []
         if "type" in allowed and state.get("input_present") and state.get("input_value") != want:
             cands.append({"kind": "type", "sel": inp_sel, "text": want,
                           "submit": bool(spec.get("press_enter", True)),
                           "label": f"点击搜索框 {inp_sel} 填入 {want} 并回车"})
-        if "read" in allowed and titles:
+        elif titles and click_sel and "click" in allowed and state.get("click_present"):
+            cands.append({"kind": "click", "sel": click_sel,
+                          "label": f"点击第一条结果链接 {click_sel}"})
+        elif "read" in allowed and titles:
             cands.append({"kind": "read", "sel": result_sel,
                           "label": f"读取搜索结果标题列表 h2（当前 {len(titles)} 条）"})
         return cands
@@ -384,8 +415,20 @@ def execute_action(page, action, spec, policy):
                 out["results_wait_s"] = round(waited, 2)
         return out
     if kind == "click":
-        page.locator(sel).click()
-        return {"kind": "click", "sel": sel}
+        context = page.context
+        before_pages = list(context.pages)
+        page.locator(sel).first.click()
+        page.wait_for_timeout(500)
+        new_pages = [pg for pg in list(context.pages) if pg not in before_pages]
+        for np in new_pages:
+            try:
+                np.wait_for_load_state("domcontentloaded", timeout=5000)
+            except Exception:
+                pass
+        out = {"kind": "click", "sel": sel}
+        if new_pages:
+            out["new_pages"] = [np.url for np in new_pages]
+        return out
     if kind == "wait":
         ms = int(action.get("ms", 300))
         page.wait_for_timeout(ms)
@@ -495,12 +538,15 @@ def run_act(spec, tid, result_path, policy):
     events = []
     shots = []
     status, reason, got = None, "", None
+    blocked_url = None
     meta = {"page_loaded": False, "http_status": None, "title": "", "final_url": "", "error": None}
     final_title = ""
     with sync_playwright() as p:
         browser, context, page = connect(p)
         try:
             meta = goto_page(page, spec, policy)
+        except PolicyRefused:
+            raise
         except Exception as e:
             meta = {"page_loaded": False, "http_status": None, "title": "",
                     "final_url": spec.get("url", ""), "error": repr(e)}
@@ -546,13 +592,31 @@ def run_act(spec, tid, result_path, policy):
                     break
                 action = dict(cands[pick - 1])
                 log(f"[act] step {step} pick={pick} -> {action['kind']} {action.get('sel')}")
-                done = execute_action(page, action, spec, policy)
-                ev["executed"] = done
-                if not is_url or action["kind"] != "type":
-                    page.wait_for_timeout(300)
-                if is_url:
-                    check_url_allowed(page.url, policy)
-                state_after = read_state(page, spec)
+                try:
+                    done = execute_action(page, action, spec, policy)
+                    ev["executed"] = done
+                    if not is_url or action["kind"] != "type":
+                        page.wait_for_timeout(300)
+                    # 每个动作之后复查所有页面 URL（含 _blank 新开页）；越界当场关闭/拒绝
+                    check_context_urls(context, policy, page)
+                    state_after = read_state(page, spec)
+                except PolicyRefused as e:
+                    status = "REFUSED"
+                    reason = str(e)
+                    m = re.search(r"https?://\S+", reason)
+                    blocked_url = m.group(0) if m else None
+                    ev["refused"] = reason
+                    if blocked_url:
+                        ev["blocked_url"] = blocked_url
+                    try:
+                        state_after = read_state(page, spec)
+                        if is_url:
+                            got = "\n".join(state_after.get("result_titles") or [])
+                        else:
+                            got = state_after.get("out_text")
+                    except Exception:
+                        pass
+                    break
                 ev["state_after"] = state_after
                 final_title = state_after.get("title", final_title)
                 if is_url:
@@ -560,29 +624,33 @@ def run_act(spec, tid, result_path, policy):
                     if action["kind"] == "read":
                         titles = done.get("titles") or state_after.get("result_titles") or []
                         got = "\n".join(titles)
-                        raw_terms = spec.get("match_terms")
-                        if not raw_terms:
-                            raw_terms = [spec.get("expect_keyword") or spec.get("expect") or ""]
-                        terms = [str(x) for x in raw_terms if str(x)]
-                        matched = [t for t in titles if terms and all(term in t for term in terms)]
-                        min_results = int(spec.get("min_results", 3))
+                        expect_title = expect or (f"{spec.get('input', '')} - 搜索" if spec.get("input") else "")
+                        min_results = int(spec.get("min_results", 5))
+                        min_title_len = int(spec.get("min_title_len", 4))
+                        short_titles = [t for t in titles if len(t) <= min_title_len]
                         page_title = state_after.get("title", "")
                         if not meta.get("page_loaded") or not page_title.strip():
                             status = "UNVERIFIABLE"
                             reason = f"page not loaded after action: title={page_title!r}"
+                        elif expect_title and page_title != expect_title:
+                            status = "FAIL"
+                            reason = (f"页面标题不符: got {page_title!r}, expected {expect_title!r}; "
+                                      f"li.b_algo h2={len(titles)}")
                         elif len(titles) < min_results:
                             status = "FAIL"
-                            reason = (f"results insufficient: got {len(titles)} titles, need >= {min_results}; "
-                                      f"page loaded title={page_title!r}")
-                        elif matched:
-                            status = "PASS"
-                            reason = f"keyword matched in {len(matched)}/{len(titles)} titles: {matched[0]!r}"
-                        else:
+                            reason = (f"results insufficient: li.b_algo h2 got {len(titles)}, "
+                                      f"need >= {min_results}; page title={page_title!r}")
+                        elif short_titles:
                             status = "FAIL"
-                            reason = (f"0 条含关键词: terms={terms} page loaded title={page_title!r} "
-                                      f"titles={len(titles)}")
-                        ev["oracle"] = {"titles": titles, "matched": matched, "terms": terms,
-                                        "min_results": min_results, "page_title": page_title}
+                            reason = f"title too short (<= {min_title_len}): {short_titles[:3]!r}"
+                        else:
+                            status = "PASS"
+                            reason = (f"structure matched: title={page_title!r}; "
+                                      f"li.b_algo h2={len(titles)} (>= {min_results}); "
+                                      f"all titles len > {min_title_len}")
+                        ev["oracle"] = {"titles": titles, "expect_title": expect_title,
+                                        "min_results": min_results, "min_title_len": min_title_len,
+                                        "short_titles": short_titles, "page_title": page_title}
                         break
                 else:
                     got = state_after.get("out_text")
@@ -618,12 +686,18 @@ def run_act(spec, tid, result_path, policy):
                 "final_url": meta.get("final_url"),
                 "titles": (got or "").splitlines() if got else [],
             })
+        if status == "REFUSED":
+            res["blocked_url"] = blocked_url
         rp = write_result(tid, result_path, res)
-        out = {"task": tid, "mode": "web_act", "status": status, "got": got, "expect": expect,
-               "reason": reason, "steps": len(events), "result": rp}
-        if is_url:
-            out.update({"page_loaded": meta.get("page_loaded"), "page_title": final_title,
-                        "titles": res["titles"]})
+        if status == "REFUSED":
+            out = {"task": tid, "mode": "web_act", "status": "REFUSED", "error": reason,
+                   "reason": reason, "blocked_url": blocked_url, "steps": len(events), "result": rp}
+        else:
+            out = {"task": tid, "mode": "web_act", "status": status, "got": got, "expect": expect,
+                   "reason": reason, "steps": len(events), "result": rp}
+            if is_url:
+                out.update({"page_loaded": meta.get("page_loaded"), "page_title": final_title,
+                            "titles": res["titles"]})
         emit(out)
         try:
             browser.close()
@@ -631,7 +705,7 @@ def run_act(spec, tid, result_path, policy):
             pass
     if status == "PASS":
         return 0
-    return 3 if status == "UNVERIFIABLE" else 2
+    return 3 if status in ("UNVERIFIABLE", "REFUSED") else 2
 
 
 def main():

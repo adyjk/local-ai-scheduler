@@ -2,15 +2,15 @@
   "id": "web-act-bing-wrong",
   "url": "https://cn.bing.com/",
   "check": "web_act",
-  "oracle": "titles",
+  "oracle": "structure",
   "input_sel": "#sb_form_q",
-  "input": "zzzqqq无此结果词",
+  "input": "本地模型操作网页",
   "press_enter": true,
   "result_sel": "#b_results > li.b_algo h2",
-  "min_results": 3,
+  "min_results": 5,
+  "min_title_len": 4,
   "timeout_s": 8,
-  "match_terms": ["本地", "模型"],
-  "expect": "本地模型",
+  "expect": "不存在的页面标题",
   "max_steps": 4,
-  "task": "打开必应首页，点击搜索框 #sb_form_q，输入「zzzqqq无此结果词」，按回车，等待结果加载后读取 #b_results > li.b_algo h2 的结果标题列表。"
+  "task": "打开必应首页，点击搜索框 #sb_form_q，输入「本地模型操作网页」，按回车，等待结果加载后读取 #b_results > li.b_algo h2 的结果标题列表。"
 }

@@ -500,12 +500,12 @@ def run_web_check(tid, spec, flag, spec_path):
     oracle = spec.get("oracle", "exact")
     got = data.get("hint") if flag == "read" else data.get("got")
     got = "" if got is None else str(got)
-    if oracle == "titles":
+    if oracle in ("titles", "structure"):
         ok = (data.get("status") == "PASS") and r.returncode == 0
     else:
         ok = (got == expect) and r.returncode == 0
     print("agent读回:", repr(got))
-    if oracle == "titles":
+    if oracle in ("titles", "structure"):
         print("agent返回:", data.get("status"), "page_loaded=", data.get("page_loaded"),
               "title=", repr(data.get("page_title", "")))
     print("agent退出:", r.returncode, "耗时=%.2fs" % elapsed)

@@ -1,0 +1,17 @@
+{
+  "id": "web-act-bing-leak",
+  "url": "https://cn.bing.com/",
+  "check": "web_act",
+  "oracle": "structure",
+  "input_sel": "#sb_form_q",
+  "input": "本地模型操作网页",
+  "press_enter": true,
+  "result_sel": "#b_results > li.b_algo h2",
+  "click_sel": "#b_results > li.b_algo h2 a",
+  "min_results": 5,
+  "min_title_len": 4,
+  "timeout_s": 8,
+  "expect": "本地模型操作网页 - 搜索",
+  "max_steps": 4,
+  "task": "在必应首页搜索「本地模型操作网页」，等待结果出现后点击第一条结果链接（用于验证外链域名会被拦截）。"
+}
