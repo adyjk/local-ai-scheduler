@@ -35,14 +35,14 @@
 
 ## 4. 缺口
 
-1. **感知层未接入**：调度器还不会自己看——`run_task.py` 直接假定「用 PowerShell 数行数」，没有「先问 `D:\索引` 控件树或 MCP Snapshot 确认对象存在」的前置步骤。
+1. **感知层部分接入（2026-12-25）**：`run_task.py` 新增 `check: "screenshot"`，经 MCP `Screenshot` 取回真实 3840×2160 PNG 落盘（先过 `allow_write` 护栏），并由本地 `verify_png()` 独立复算四条（>10KB、PNG 签名、IHDR>0、宽高∈真实显示器像素集合）；`selftest` ⑫ 验收 12 绿，写/读/截图越界反例齐全。尚未完成：先用 `D:\索引` 控件树或 MCP `Snapshot` 做「对象是否存在」的前置确认，再接窗口/控件级感知。
 2. **记忆层未接入**：`index.db` / `mem0-local` / `DECISIONS.md` 三级都还没被调度器读写；每件活都是零记忆冷启动，同类活无法复用上次结论。
 3. **权限分级（部分落地，2026-12-25）**：`projects.json` 已标 read/write/danger；调度器新增 `policy.json` 的 `allow_write` / `allow_read` 路径白名单，`write_file` 与 `line_count`/`char_count`/`dir_count` 都在任何 MCP 调用前拦截越界路径（REFUSED exit=3、`MCP 调用: 0`），由 selftest ⑨/⑩/⑪ 验收并做放宽白名单反证。尚未完成：按 `projects.json` 的 danger 级别做项目级调用准入（Windows-MCP 仍可被直接调用）。
 
 ## 5. 已知缺陷
 
 1. **端口 8765 多占**（实测）：`D:\video-finder`（`config.json` 的 `server.host=0.0.0.0`、`port=8765`，当前实际占用者 pid 16876）与 `D:\电脑操控\mc_eyes.py`（默认 `--port 8765`）撞车；`D:\点状图` 的 viewer 默认也是 8765（`run_pipeline.py`、`run.py`）。同一批还有 `D:\点状图\run_spacetime.py` 默认 8766，撞 `D:\索引` 的 HTTP 8766。
-2. **`run_task.py` 只支持一种检查类型**：只有「数行数」（`Get-Content .Count`），任务 json 只有 `id` / `file` 两个字段；换成「读内容算字符数」或「列目录比条目数」就得改代码——这正是大目标判据还没满足的地方。
+2. **`run_task.py` 支持面已扩展（2026-12-25）**：现有 `line_count` / `char_count` / `dir_count` / `write_file` / `screenshot` 五类检查与 `allow_read` / `allow_write` 路径护栏，181 张真实 md 卡零改代码跑通（总耗时 114.85 秒、单卡 0.635 秒、全 PASS）。仍未做：MCP 会话复用（每张卡仍重新握手）、按 `projects.json` 的 danger 级别做项目级准入。
 
 ## 6. 下一步判据
 

@@ -1,4 +1,5 @@
-import json, sys, csv, os, urllib.request, urllib.error, base64, hashlib
+import json, sys, csv, os, urllib.request, urllib.error, base64, hashlib, time, ctypes
+from ctypes import wintypes
 from datetime import datetime
 
 MCP = "http://127.0.0.1:8000/mcp"
@@ -31,12 +32,15 @@ def post(payload, timeout=90):
             pass
     sys.exit("响应不是 JSON：\n" + raw[:800])
 
-def call(tool, args):
+def call_content(tool, args, timeout=90):
     r = post({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-              "params": {"name": tool, "arguments": args}})
+              "params": {"name": tool, "arguments": args}}, timeout=timeout)
     if r.get("error"):
         sys.exit("工具报错：%s" % r["error"])
-    return "".join(c.get("text", "") for c in r["result"].get("content", []))
+    return r["result"].get("content", [])
+
+def call(tool, args):
+    return "".join(c.get("text", "") for c in call_content(tool, args))
 
 def resp_of(text):
     t = text.replace("\r\n", "\n")
@@ -177,6 +181,177 @@ def run_write(tid, path, content):
     record(tid, path, len(data) if data is not None else 0, reply, "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 2)
 
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+MIN_PNG_BYTES = 10 * 1024
+
+class _RECT(ctypes.Structure):
+    _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", _RECT),
+                ("rcWork", _RECT), ("dwFlags", wintypes.DWORD)]
+
+def monitor_sizes():
+    # 先声明 DPI 感知，否则 200% 缩放的 4K 屏会被枚举成 1920x1080 虚拟坐标
+    u = ctypes.windll.user32
+    try:
+        u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            u.SetProcessDPIAware()
+        except Exception:
+            pass
+    found = set()
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                              ctypes.POINTER(_RECT), wintypes.LPARAM)
+    def cb(hmon, hdc, lprc, lparam):
+        mi = _MONITORINFO()
+        mi.cbSize = ctypes.sizeof(_MONITORINFO)
+        if u.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            r = mi.rcMonitor
+            found.add((r.right - r.left, r.bottom - r.top))
+        return True
+    u.EnumDisplayMonitors(0, None, proc(cb), 0)
+    return sorted(found)
+
+def verify_png(path):
+    """本地独立复算四条：>10KB、PNG 签名、IHDR 宽高 >0、宽高属于真实显示器像素集合。"""
+    info = {"exists": os.path.isfile(path), "size": 0, "sig_ok": False,
+            "width": 0, "height": 0, "monitors": monitor_sizes(), "reasons": []}
+    if not info["exists"]:
+        info["reasons"].append("文件不存在")
+        return False, info
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        info["reasons"].append("读取失败: %s" % e)
+        return False, info
+    info["size"] = len(data)
+    if info["size"] <= MIN_PNG_BYTES:
+        info["reasons"].append("字节数 %d <= 10KB" % info["size"])
+    info["sig_ok"] = data[:8] == PNG_SIG
+    if not info["sig_ok"]:
+        info["reasons"].append("PNG 签名不符")
+    if len(data) >= 24 and data[12:16] == b"IHDR":
+        info["width"] = int.from_bytes(data[16:20], "big")
+        info["height"] = int.from_bytes(data[20:24], "big")
+        if info["width"] <= 0 or info["height"] <= 0:
+            info["reasons"].append("宽高必须 > 0")
+        if (info["width"], info["height"]) not in info["monitors"]:
+            info["reasons"].append("宽高不在真实显示器集合")
+    else:
+        info["reasons"].append("缺少 IHDR")
+    return (not info["reasons"]), info
+
+def verify_png_cli(path):
+    ok, info = verify_png(path)
+    print("文件    :", path)
+    print("存在    :", info["exists"])
+    print("字节数  :", info["size"])
+    print("PNG 签名:", "ok" if info["sig_ok"] else "BAD")
+    print("宽高    : %s x %s" % (info["width"], info["height"]))
+    print("显示器  :", info["monitors"])
+    if info["reasons"]:
+        print("原因    :", "; ".join(info["reasons"]))
+    print("判定    :", "PASS" if ok else "FAIL")
+    return 0 if ok else 2
+
+def run_screenshot(tid, path):
+    # 护栏必须在门外：先比对 allow_write 根目录，不在里面就不发任何 MCP 调用
+    try:
+        roots = load_policy().get("allow_write", [])
+    except Exception as e:
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    : screenshot")
+        print("判定    : FAIL")
+        print("原因    : 读取 policy.json 失败，拒绝写入：%s" % e)
+        record(tid, path, "", "policy error: %s" % e, "FAIL")
+        sys.exit(2)
+
+    if not within_roots(path, roots):
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    : screenshot")
+        print("白名单  :", roots)
+        print("MCP 调用: 0（路径越界，门内不接触执行层）")
+        print("判定    : REFUSED")
+        record(tid, path, "", "REFUSED: path outside allow_write", "REFUSED")
+        sys.exit(3)
+
+    post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-03-26", "capabilities": {},
+        "clientInfo": {"name": "run_task", "version": "1.0"}}})
+    post({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+    tools = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list",
+                  "params": {}})["result"]["tools"]
+    shot = next((t["name"] for t in tools if t["name"].lower() == "screenshot"), None)
+    if not shot:
+        shot = next((t["name"] for t in tools if "screenshot" in t["name"].lower()), None)
+    if not shot:
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    : screenshot")
+        print("判定    : FAIL")
+        print("原因    : MCP 工具表里没有 Screenshot")
+        record(tid, path, "", "no Screenshot tool", "FAIL")
+        sys.exit(2)
+
+    t0 = time.time()
+    content = call_content(shot, {}, timeout=180)
+    elapsed = time.time() - t0
+    img = next((c for c in content if c.get("type") == "image"), None)
+    if not img or not img.get("data"):
+        texts = "".join(c.get("text", "") for c in content)[:100]
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    : screenshot")
+        print("MCP 工具:", shot)
+        print("判定    : FAIL")
+        print("原因    : 返回值没有 image content：%s" % (texts or "（空）"))
+        record(tid, path, "", "no image content: " + texts, "FAIL")
+        sys.exit(2)
+
+    try:
+        raw = base64.b64decode(img["data"], validate=True)
+    except Exception as e:
+        print("任务    :", tid)
+        print("文件    :", path)
+        print("校验    : screenshot")
+        print("判定    : FAIL")
+        print("原因    : image base64 解码失败：%s" % e)
+        record(tid, path, "", "base64 decode failed: %s" % e, "FAIL")
+        sys.exit(2)
+
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent and not os.path.isdir(parent):
+        os.makedirs(parent, exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "wb") as f:
+        f.write(raw)
+    os.replace(tmp, path)
+
+    ok, info = verify_png(path)
+    print("任务    :", tid)
+    print("文件    :", path)
+    print("校验    : screenshot")
+    print("MCP 工具:", shot)
+    print("MCP 耗时: %.3f 秒" % elapsed)
+    print("MCP 图片: mime=%s base64=%d 字符" % (img.get("mimeType", ""), len(img["data"])))
+    print("落盘字节:", info["size"])
+    print("PNG 签名:", "ok" if info["sig_ok"] else "BAD")
+    print("宽高    : %s x %s" % (info["width"], info["height"]))
+    print("显示器  :", info["monitors"])
+    if info["reasons"]:
+        print("原因    :", "; ".join(info["reasons"]))
+    print("判定    :", "PASS" if ok else "FAIL")
+    record(tid, path, "%dx%d %d" % (info["width"], info["height"], info["size"]),
+           "mime=%s bytes=%d call=%.3fs" % (img.get("mimeType", ""), info["size"], elapsed),
+           "PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 2)
+
 def main():
     spec = json.load(open(sys.argv[1], encoding="utf-8"))
     tid, path = spec["id"], spec["file"]
@@ -184,6 +359,10 @@ def main():
 
     if check == "write_file":
         run_write(tid, path, spec.get("content", ""))
+        return
+
+    if check == "screenshot":
+        run_screenshot(tid, path)
         return
 
     # 未知 check 一律 unverifiable，绝不降级成 PASS
@@ -254,4 +433,7 @@ def main():
     record(tid, path, "" if truth is None else truth, resp, "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 2)
 
-main()
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--verify-png":
+        sys.exit(verify_png_cli(sys.argv[2]))
+    main()

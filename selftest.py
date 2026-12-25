@@ -429,6 +429,63 @@ def c11():
           "MCP 调用行=%s" % (mcp_line or "（未找到）"),
           out.strip()], "REFUSED", "exit=%d %s" % (rc, v))
 
+# ---------- ⑫ s1 截图落盘 + 本地 PNG 四条校验 ----------
+def local_monitor_sizes():
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    try:
+        u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            u.SetProcessDPIAware()
+        except Exception:
+            pass
+    class RECT(ctypes.Structure):
+        _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
+                    ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", RECT),
+                    ("rcWork", RECT), ("dwFlags", wintypes.DWORD)]
+    found = set()
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                              ctypes.POINTER(RECT), wintypes.LPARAM)
+    def cb(hmon, hdc, lprc, lparam):
+        mi = MONITORINFO(); mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if u.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            r = mi.rcMonitor
+            found.add((r.right - r.left, r.bottom - r.top))
+        return True
+    u.EnumDisplayMonitors(0, None, proc(cb), 0)
+    return sorted(found)
+
+def c12():
+    spec = json.load(open(os.path.join(BASE, "tasks", "s1.json"), encoding="utf-8"))
+    path = spec["file"]
+    t0 = time.time()
+    rc, out = run_card("s1.json")
+    wall = time.time() - t0
+    v = field(out, "判定")
+    exists = os.path.isfile(path)
+    size, sig, w, h = 0, False, 0, 0
+    if exists:
+        data = open(path, "rb").read()
+        size = len(data)
+        sig = data[:8] == b"\x89PNG\r\n\x1a\n"
+        if len(data) >= 24 and data[12:16] == b"IHDR":
+            w = int.from_bytes(data[16:20], "big")
+            h = int.from_bytes(data[20:24], "big")
+    monitors = local_monitor_sizes()
+    big, positive, match = size > 10 * 1024, w > 0 and h > 0, (w, h) in monitors
+    ok = rc == 0 and v == "PASS" and exists and big and sig and positive and match
+    emit("⑫", "s1.json 截图落盘 + PNG 本地校验 4 条", ok,
+         ["exit=%d 判定=%s 卡耗时=%.3fs" % (rc, v, wall),
+          "文件存在=%s 字节=%d (>10KB=%s)" % (exists, size, big),
+          "PNG 签名=%s IHDR=%dx%d (>0=%s)" % ("ok" if sig else "BAD", w, h, positive),
+          "真实显示器(EnumDisplayMonitors, DPI aware)=%s 宽高命中=%s" % (monitors, match),
+          out.strip()], "%dx%d %dB" % (w, h, size),
+         "exit=%d %dx%d %dB match=%s" % (rc, w, h, size, match))
+
 # ---------- 汇总 ----------
 def pad(s, n):
     w = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
@@ -437,7 +494,7 @@ def pad(s, n):
 def main():
     c1(); c2(); c3(); c4()
     cmp_card("⑤", "d.json 条目数相等", "d.json", "条目数")
-    c6(); c7(); c8(); c9(); c10(); c11()
+    c6(); c7(); c8(); c9(); c10(); c11(); c12()
 
     print("\n" + "=" * 88)
     print(pad("序号", 6) + pad("判据", 32) + pad("结果", 8) + "实测")
