@@ -6,19 +6,19 @@
 ## 1. 代码状态
 
 - 分支：`main`
-- HEAD：`847ce052f873` feat(progress): add auto progress snapshot sync with guarded commit/push
-- origin/main：`847ce052f873`
+- HEAD：`60f8410d537e` chore(progress): auto sync [skip ci]
+- origin/main：`60f8410d537e`
 - 领先/落后 origin/main：ahead 0 / behind 0
 - 未提交改动（不含 PROGRESS.md）：0 个
 - 待推送提交：0 个
 
 ## 2. 最近提交
 
+- `60f8410` chore(progress): auto sync [skip ci]
 - `847ce05` feat(progress): add auto progress snapshot sync with guarded commit/push
 - `37673f3` fix(p0-1c): structured refusal evidence, slot invariants and non-empty wait
 - `742e7be` fix(p0-1b): classify empty result slots as unverifiable and verify refusals
 - `c0f7b2d` feat(p0-1): move web verdict from cdp_agent to run_task
-- `44bca66` feat: task card schema v1, fixed failure codes and baseline metrics
 
 ## 3. 自检（selftest_last_run.txt）
 
@@ -42,5 +42,5 @@
 ## 7. Watcher 状态
 
 - watch.pid=24744，alive=True，inbox 待处理=0 个
-- 最近事件：`selftest_204529.json` exit=0
+- 最近事件：`selftest_204613.json` exit=0
 
