@@ -15,7 +15,7 @@
 3. **任务卡必须严格校验**：单 run 最多 8 个子任务、依赖深度 ≤ 2、拓扑排序检环、`dedup_key` 唯一防重、重试最多 2 次；不合法整图拒绝或降级单任务。
 4. **执行方只能填一半回执**：`observed / artifacts / failure_code / cost_points_est`；`verdict` 必须为 `null`。执行方写 verdict 记 `SELF_JUDGE_ATTEMPT`，该记录作废、不进成功率。
 5. **复用 `D:\调度器` 现有合同与底座**：`watch.py`、`run_task.py`、`task_card.py`、`action_contract.py`、`web_verdict.py`、`ui_verdict.py`、`ledger.csv`、`cdp_agent.py`、`mcp_client.py`（Windows-MCP 8000）全部复用；不重造执行/判定框架，不另起新端口/新依赖。
-6. **桌面只能有一个全局租约**：GUI 型任务串行，API 型任务并行；不把任务粘贴进用户当前正在使用的聊天窗口；TapTap AI 只用独立 Edge profile 与独立 tab；登录失效即 `ENV_LOGIN_REQUIRED`，不自动登录、不继续动作。
+6. **桌面只能有一个全局租约**：GUI 型任务串行，API 型任务并行（仅限不碰真实桌面前台的通道；独立 profile + 独立 CDP 才算并行，不代表多个 AI 同时操作真实前台）；不把任务粘贴进用户当前正在使用的聊天窗口；TapTap AI 只用独立 Edge profile 与独立 tab；登录失效即 `ENV_LOGIN_REQUIRED`，不自动登录、不继续动作。
 7. **手机端**：现有局域网地址 `http://192.168.1.10:8081/m` 已可用；不做路由器端口转发、不用 Cloudflare 隧道暴露控制台；出门再用 Tailscale。手机可以看列表/结果和输入，但高风险确认（派 TRAE、越白名单写、超预算升级）回桌面端。
 
 ## 2. 路由表与成本闸门（合并版）
@@ -66,7 +66,7 @@
 
 ## 4. 双车道与防抢桌面
 
-- **API 车道（可并行）**：`ollama_http`、`taptap_cdp`（独立 Edge 9223 profile/tab）、TRAE 文件队列（同仓库串行）。
+- **API 车道（可并行，仅限不碰真实桌面前台的通道）**：`ollama_http`、`taptap_cdp`（独立 Edge 9223 profile + 独立 CDP/tab，不能走真实前台键鼠）、TRAE 文件队列（同仓库串行）。并行 ≠ 多个 AI 同时操作真实前台。
 - **GUI 车道（全局单租约，串行）**：`win_mcp`（及未来需要前台输入的 `workbuddy_cli`）。SQLite `leases` 表保存持有者 + TTL 90s + 心跳，条件 UPDATE 原子认领；超时回收标 `LEASE_LOST`；动作前记录前台窗口，结束后恢复。
 - **预算**：单 run 示例总预算 50 点；派单前累加，超额停止并返回“需要你点头”，不自动升级到 L2；TRAE 任务始终 `pending_confirm`。
 

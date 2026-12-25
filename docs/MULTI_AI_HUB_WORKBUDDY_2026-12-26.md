@@ -27,7 +27,7 @@
 
 **成本闸门**：TRAE 的 50 点预算保留，但点数按用户积分 realign：`ollama_http=0`、`win_mcp/workbuddy_cli=低`、`trae_queue=高（仅 D:\调度器）`、`taptap_cdp=0 且 advice_only`。增加 **CLI 健康闸**：派 `workbuddy_cli` 前先跑只读探测，未通过登录态与策略检查即 `CHANNEL_UNAVAILABLE`，自动回落 `win_mcp`，**绝不静默改用 UI 粘贴**。
 
-**防抢桌面**：`hub/lease.py` —— SQLite `leases` 表单持有者 + TTL 90s + 条件 UPDATE 认领；只有 GUI 型（`win_mcp`、`workbuddy_cli`、TRAE 的人工 kick）需租约，API 型（Ollama、TapTap 独立 tab）并行。硬禁令：**不把任务粘贴进用户当前正在用的 WorkBuddy / TRAE 聊天窗口**；TapTap 只用独立 profile 与独立 tab，遇登录表单即 `ENV_LOGIN_REQUIRED` 且 0 次后续动作。
+**防抢桌面**：`hub/lease.py` —— SQLite `leases` 表单持有者 + TTL 90s + 条件 UPDATE 认领；只有 GUI 型（`win_mcp`、`workbuddy_cli`、TRAE 的人工 kick）需租约，API 型（Ollama、独立 profile+CDP 的 TapTap 独立 tab）并行——**这里并行仅指不碰真实桌面前台的通道，不代表多个 AI 同时操作真实前台**。硬禁令：**不把任务粘贴进用户当前正在用的 WorkBuddy / TRAE 聊天窗口**；TapTap 只用独立 profile 与独立 tab，遇登录表单即 `ENV_LOGIN_REQUIRED` 且 0 次后续动作。
 
 **MVP 增量文件清单**（TRAE 已列的 `agents.json / intake.py / dispatch.py / receipt.py / verifier.py` 不重复；仅在 agents.json 增 `channel`、`enabled` 探测态）：
 

@@ -9,7 +9,7 @@
 1) 最小可行架构 + 任务 schema
 单进程 asyncio hub 挂在现有 ai_scheduler.py 上，任务表用 stdlib sqlite3（WAL），执行类子任务落 inbox\*.json 走现有 watch.py → verdict → ledger，判定零重建。 不另起 FastAPI：新依赖、新端口、新防火墙规则，全违反你们"最少依赖"约束。
 
-网页一句话 → POST /task → planner(本地Ollama，只产图不执行) → 程序校验(≤8任务/深度≤2/无环/dedup) → 成本闸门 → router(静态表) → 双车道： API车道(并行)：ollama / taptap_cdp / trae文件队列 GUI车道(桌面租约串行)：豆包Windows-MCP / WorkBuddy(探测通过后) → results表(worker/产物/verdict/失败码) → GET /run 轮询 → 网页+手机
+网页一句话 → POST /task → planner(本地Ollama，只产图不执行) → 程序校验(≤8任务/深度≤2/无环/dedup) → 成本闸门 → router(静态表) → 双车道： API车道(仅不碰真实前台的通道并行：ollama / 独立 profile+CDP 的 taptap_cdp / trae文件队列) GUI车道(真桌面前台，desktop_lease 单持有者+90s TTL 串行)：豆包Windows-MCP / WorkBuddy(探测通过后) → results表(worker/产物/verdict/失败码) → GET /run 轮询 → 网页+手机
 任务 JSON（关键字段，planner 出口程序强校验）：
 
 { "task_id":"uuid","run_id":"uuid","depends_on":[], "worker":"ollama|trae|taptap|doubao_desktop|workbuddy", "capability":"split|summarize|advice|code_draft|project_code|desktop_op", "prompt":"…","inputs":[], "acceptance":{"type":"artifact|verdict|review","expect":"…", "output_path":"D:\\调度器\\runs\\<run>\\<task>.md"}, "timeout_s":120,"max_attempts":2,"attempt":0, "requires_desktop":false,"cost_class":"free|cheap|expensive", "status":"queued|pending_confirm|claimed|running|done|failed|timeout", "failure_code":null,"dedup_key":"sha256(意图+worker+prompt)" }
