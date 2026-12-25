@@ -10,7 +10,10 @@
 - 代码 HEAD（排除自动进度提交）：`909f20f8d53e` docs: remove stale MCP auth and selftest count statements
 - origin/main 最新非进度提交：`909f20f8d53e`
 - 代码提交领先/落后：ahead 0 / behind 0
-- 未提交改动（不含 PROGRESS.md）：0 个
+- 未提交改动（不含 PROGRESS.md）：3 个
+  - ` M agent/selector_agent.py`
+  - ` M failure_codes.py`
+  - ` M probe_runner.py`
 - 待推送的非进度提交：0 个
 
 ## 2. 最近提交
@@ -32,9 +35,9 @@
 
 ## 5. 最近真实运行（metrics.jsonl，排除 selftest）
 
-- 2026-12-25 21:31:27 `probe-web-neg-19` probe_web_abstain → PASS (5930.0ms)
-- 2026-12-25 21:31:53 `web-act-bing-no-pager` web_act → FAIL/VERIFY_FAIL (26461.0ms)
-- 2026-12-25 21:31:53 `probe-web-neg-20` probe_web_abstain → PASS (26680.0ms)
+- 2026-12-25 22:05:36 `probe-shell-08` probe_shell → PASS (1103.9ms)
+- 2026-12-25 22:05:37 `probe-shell-09` probe_shell → PASS (1140.7ms)
+- 2026-12-25 22:05:38 `probe-shell-10` probe_shell → PASS (1158.5ms)
 
 ## 6. Runner 汇总（runner_last_run.log）
 
