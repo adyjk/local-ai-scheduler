@@ -105,3 +105,19 @@
   - 本地模式：`POST /chat {"prompt":"让模型实体飞到抖音那张卡片并指向它"}` 11.6s 返回 `plan=工具调度：entity_move`，实体 `owner=local, focus=1「抖音…Edge」`。
   - 云端模式：切 cloud 后 `POST /chat` 5.1s 返回 `plan=云端大脑驱动模型实体`，实体 `owner=cloud, focus=6「AI 调度…Edge」`，答案明确说明未动用户鼠标/视角。
 - 尚未做：实体在卡内执行动作（`act`，如点击/输入/滚动，需与 CDP/桌面执行层对接）、租约 TTL/抢占（claim/lease）、实体互斥；当前同一时刻只有一个模型实体，`owner` 只是归属标记与配色，本地/云端同时调用时后到者覆盖。
+
+### 6.4 模型实体改为复用用户交互逻辑（2026-12-25 晚，替代 6.3 的表演式实现）
+
+- 根因：6.3 的模型实体是独立脚本——`/entity/aim` 直接按卡片索引 `EntitySetFocus` 赋焦点，没有射线、没有平面求交、没有遮挡；移动是独立 smoothstep + 竖向 `0.07*sin` 弧线；指向射线只是 `main.cpp` 里画的一条装饰四边形。用户侧 hover/drag 状态散在 `wWinMain` 帧循环和全局 `g_drag` 里，模型无法复用。
+- 改造（按 TRAE《PAPERSPACE_INTERACTOR_2026-12-25.md》世界空间射线方案 + 元宝双 source/单写闸门意见）：
+  - 新增 `src/interactor.h/.cpp`：`InputSource::User / Model` 两套独立 hover/pressed/拖动状态槽，每帧固定 `BeginFrame → Submit(User) → Submit(Model) → EndFrame`；所有输入都归一化成 `PointerSample`，走同一条 `SceneGraph::Pick`。
+  - 模型按下：`POST /entity/press` 冻结按下瞬间的指针方向；随后 `POST /entity/move {"x","y","z"}` 平移实体本身，射线跟着平移，与拖动平面命中点 1:1 跟手；`POST /entity/release` 松开。移动过 = 放下卡片，共用用户同一套 `Grab`/视平面求交/阈值/`FaceAnchor`/`TrySetCenter/Basis/Pinned` 写入；没移动 = 单击（模型单击目前只记日志，不注入窗口）。
+  - `scene_graph.h/.cpp`：`CardClaim{Free,User,Model}` 所有权闸门；`Card` 增加 `hoverBy[2]` 和 `claim`，用户可无条件抢占，模型只能在 Free 时拿到；用户持有期间模型按下被拒（`[claim] deny card=N by=model reason=user-held`，`phase=blocked`，松键即清）；`g_scene.Update` 只由 `Interactor::EndFrame` 调用。
+  - `main.cpp`：删除 `DragState/g_drag/EntitySetFocus` 与竖向弧线；用户按下/拖动/松开改由 `Submit(userSample)` 处理，单击由 `TakeClick(User)` 消费（进指针模式/激活窗口）；`focused_*` 改为从模型源真实 Pick 的 hover 投影派生；phase 增 `acting/blocked`；去掉旧 `entityFocused` 加宽/呼吸渲染，双源描边各自按来源着色，射线终点 = 真实 `pick.point`。
+  - 桥与工具：`entity_bridge` 增加 `POST /entity/press`、`POST /entity/release`；`ai_scheduler.py` 工具增 `entity_press / entity_release`，`_ENTITY_SIGNALS` 增「按住/松开」。
+- 实测（Release 构建，`--no-front` 或正常模式 + 真实鼠标事件）：
+  - 模型拖动：`move card=4` → (1.080,0.950,1.980)；`press` → `[claim] hold card=4 by=model`、`[press] src=model`、phase=acting；`move entity → (0.730,0.730,1.980)` → card4 从 (1.257,1.099,2.400) 实移到 (1.014,0.960,2.551)；`release` → `[drag] dropped center=(1.014,0.960,2.551) by=model`，phase 回 aiming。
+  - 用户拖动回归：合成真实左键按下+移动 → `[claim] hold card=7 by=user`、`[press] src=user`，card7 (0,0.454,2.400)→(0.322,0.238,2.373)，`[drag] dropped … by=user`；用户单击卡 7 正常进入指针模式（`[pointer] enter card…`），ESC 正常回 3D 准星。
+  - 双源：默认布局下用户悬停 card7（蓝框）与模型悬停 card4（紫框，cloud）同屏同时亮；selftest 日志同时出现 `[pick] src=user card=7` 与 `[pick] src=model card=0`。
+  - 抢占：用户按住 card7 时模型 `/entity/aim 7` + `/entity/press` → `[claim] deny card=7 by=model reason=user-held`、phase=blocked，模型再移动自身到 (0.830,0.950,1.950) 时 card7 坐标保持 (0.322,0.238,2.373) 不变；模型 release 后 phase 回 aiming。
+- 仍未做：模型单击/双击/滚动/键入等卡内动作（`act`）未接入真实窗口（需 CDP/PostMessage 分流）；指针模式仍保留第二处 `SceneGraph::Pick` 调用（给卡内窗口转发鼠标坐标，非交互状态机）；指针模式 Ctrl+滚轮缩放未走 `TrySetScale` 闸门。

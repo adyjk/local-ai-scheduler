@@ -130,7 +130,7 @@ def _set_model_mode(mode: str) -> str:
 
 # 模型实体桥（PaperSpace 本机回环 8077）：8081 的开关同时决定第 2 实体 owner（本地青蓝/云端紫）
 ENTITY_BRIDGE_URL = os.environ.get("PAPERSPACE_ENTITY_URL", "http://127.0.0.1:8077").rstrip("/")
-_ENTITY_SIGNALS = ("实体", "第二实体", "模型实体", "小实体", "卡片", "指向", "瞄")
+_ENTITY_SIGNALS = ("实体", "第二实体", "模型实体", "小实体", "卡片", "指向", "瞄", "按住", "松开")
 
 
 def _entity_request(path: str, payload: dict | None = None, timeout: float = 0.8):
@@ -228,6 +228,41 @@ def _tool_entity_aim(card=None, title: str = "") -> str:
 def _tool_entity_stop() -> str:
     r = _entity_request("/entity/stop")
     return "已让模型实体停下。" if r and r.get("ok") else "实体桥没响应（127.0.0.1:8077）。"
+
+
+def _tool_entity_press(card=None, title: str = "", u: float = 0.0, v: float = 0.0) -> str:
+    """模型实体按下（与用户同一条 Pick/Claim 逻辑）：按住后平移实体即拖动卡片。"""
+    st = _entity_state()
+    if not st:
+        return "PaperSpace 实体桥没响应（127.0.0.1:8077），模型实体无法按下；先打开 PaperSpace.exe。"
+    payload: dict = {}
+    idx = None
+    if card is not None or str(title or "").strip():
+        idx, err = _entity_resolve_card(st, card, title)
+        if err:
+            return err
+        payload = {"card": idx, "u": float(u or 0.0), "v": float(v or 0.0)}
+    r = _entity_request("/entity/press", payload)
+    if not r or not r.get("ok"):
+        return "模型实体按下指令没发出去。"
+    time.sleep(0.25)
+    st2 = _entity_state() or {}
+    phase = st2.get("phase")
+    focus = st2.get("focused_card")
+    if phase == "blocked":
+        return (f"模型实体想按住卡片 #{focus}，但用户正拿着这张卡，已被拒绝（不抢用户的卡与鼠标）。"
+                "等用户松手后再试。")
+    return (f"模型实体已按住卡片 #{focus if focus is not None else idx}（phase={phase}）。"
+            "接着用 entity_move 传 x/y/z 平移实体即可拖动卡片，拖完用 entity_release 松开。")
+
+
+def _tool_entity_release() -> str:
+    r = _entity_request("/entity/release")
+    if not r or not r.get("ok"):
+        return "实体桥没响应（127.0.0.1:8077）。"
+    time.sleep(0.2)
+    st = _entity_state() or {}
+    return f"模型实体已松开（phase={st.get('phase')}，focused_card={st.get('focused_card')}）。"
 
 
 _ENTITY_NOTIFY = {"mode": "", "t": 0.0}
@@ -635,7 +670,7 @@ _TOOLS_SPEC = [
     }},
     {"type": "function", "function": {
         "name": "entity_move",
-        "description": "让模型实体飞到场景里的某张卡片前方并指向它（不会移动用户本人的视角/鼠标）。card 用 entity_state 返回的 0-based 卡片 index；或 title 用卡片标题关键词（如「夸克」「AI 调度」）。",
+        "description": "让模型实体移动到场景里的某张卡片前方并指向它（不碰用户视角/鼠标）；握住卡片（entity_press）后平移实体就会沿同一套拖动逻辑把卡片拖走。card 用 entity_state 返回的 0-based 卡片 index；或 title 用卡片标题关键词（如「夸克」「AI 调度」）。",
         "parameters": {"type": "object", "properties": {
             "card": {"type": "integer", "description": "0-based 卡片 index；用户说「第 N 张」时通常填 N-1（可先用 entity_state 核对）"},
             "title": {"type": "string", "description": "卡片标题关键词，与 card 二选一"},
@@ -649,6 +684,21 @@ _TOOLS_SPEC = [
             "card": {"type": "integer", "description": "0-based 卡片 index；-1 表示清除指向"},
             "title": {"type": "string", "description": "卡片标题关键词，与 card 二选一"},
         }},
+    }},
+    {"type": "function", "function": {
+        "name": "entity_press",
+        "description": "模型实体在指向的卡片上按下左键（与用户同一条拾取/悬停/按住状态机）。按住后调用 entity_move（x/y/z 平移实体）即可拖动卡片；如果用户正拿着这张卡，会被拒绝并返回 blocked。不传 card/title 时按住当前指向的卡片。",
+        "parameters": {"type": "object", "properties": {
+            "card": {"type": "integer", "description": "0-based 卡片 index（可选，不传则按当前指向）"},
+            "title": {"type": "string", "description": "卡片标题关键词，与 card 二选一"},
+            "u": {"type": "number", "description": "卡片内命中点横向位置 -1..1，默认 0"},
+            "v": {"type": "number", "description": "卡片内命中点纵向位置 -1..1，默认 0"},
+        }},
+    }},
+    {"type": "function", "function": {
+        "name": "entity_release",
+        "description": "模型实体松开左键。拖动过就放下卡片（与用户松手同一套落位逻辑），没移动就视作一次单击。",
+        "parameters": {"type": "object", "properties": {}},
     }},
     {"type": "function", "function": {
         "name": "entity_stop",
@@ -834,6 +884,10 @@ def _run_tool(name: str, args: dict) -> str:
             return _tool_entity_aim(args.get("card"), args.get("title", ""))
         if name == "entity_stop":
             return _tool_entity_stop()
+        if name == "entity_press":
+            return _tool_entity_press(args.get("card"), args.get("title", ""), args.get("u", 0.0), args.get("v", 0.0))
+        if name == "entity_release":
+            return _tool_entity_release()
     except Exception as e:
         return f"工具 {name} 出错：{e}"
     return f"未知工具：{name}"
