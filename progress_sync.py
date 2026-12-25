@@ -503,21 +503,26 @@ def do_commit_push():
             if rc != 0:
                 log("git add failed: %s" % err.strip()[:300])
                 return 1
-            rc, out, err = git(["commit", "-m", "chore(progress): auto sync [skip ci]", "--", "PROGRESS.md"])
-            if rc != 0:
+            rc_diff, _, _ = git(["diff", "--cached", "--quiet", "--", "PROGRESS.md"])
+            if rc_diff == 0:
+                changed = False
+                log("no change vs HEAD; nothing to commit")
+            rc, out, err = git(["commit", "-m", "chore(progress): auto sync [skip ci]", "--", "PROGRESS.md"]) if changed else (0, "", "")
+            if changed and rc != 0:
                 log("git commit failed: %s" % (err.strip() or out.strip())[:300])
                 state["last_result"] = "COMMIT_FAILED"
                 save_state(state)
                 return 1
-            rc, names, _ = git(["show", "--pretty=format:", "--name-only", "HEAD"])
-            touched = [x for x in names.splitlines() if x.strip()]
-            if touched != ["PROGRESS.md"]:
-                log("REFUSE push: auto commit touched unexpected files: %r" % touched)
-                state["last_result"] = "BAD_COMMIT_FILES"
-                save_state(state)
-                return 1
-            committed = True
-            log("committed: chore(progress): auto sync [skip ci]")
+            if changed:
+                rc, names, _ = git(["show", "--pretty=format:", "--name-only", "HEAD"])
+                touched = [x for x in names.splitlines() if x.strip()]
+                if touched != ["PROGRESS.md"]:
+                    log("REFUSE push: auto commit touched unexpected files: %r" % touched)
+                    state["last_result"] = "BAD_COMMIT_FILES"
+                    save_state(state)
+                    return 1
+                committed = True
+                log("committed: chore(progress): auto sync [skip ci]")
 
         # 推送前复核：只允许推送纯进度提交
         rc, outg, _ = git(["log", "--format=%h%x09%s", "origin/main..HEAD"])
